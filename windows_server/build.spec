@@ -27,7 +27,10 @@ a = Analysis(
     scripts=[os.path.join(SPEC_DIR, "main_gui.py")],
     pathex=[SPEC_DIR],
     binaries=[],
-    datas=[],
+    datas=[
+        (os.path.join(SPEC_DIR, "icon.ico"), "."),
+        (os.path.join(SPEC_DIR, "icon.png"), "."),
+    ],
     hiddenimports=[
         # pyautogui pulls in several optional backends
         "pyautogui",
@@ -46,6 +49,10 @@ a = Analysis(
         "tkinter.messagebox",
         # broadcast
         "server.broadcast",
+        # Pillow – for transparent PNG window icon
+        "PIL",
+        "PIL.Image",
+        "PIL.ImageTk",
     ],
     hookspath=[],
     hooksconfig={},
@@ -55,7 +62,6 @@ a = Analysis(
         "matplotlib",
         "numpy",
         "pandas",
-        "PIL",
         "scipy",
     ],
     win_no_prefer_redirects=False,
@@ -93,7 +99,7 @@ exe = EXE(  # noqa: F821
     manifest=os.path.join(SPEC_DIR, "uac_manifest.xml"),
 
     # ── Metadata ───────────────────────────────────────────────────────────
-    icon=None,              # replace with "icon.ico" if you add one
+    icon=os.path.join(SPEC_DIR, "icon.ico"),
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,       # None = match host arch (x86_64 on modern Windows)

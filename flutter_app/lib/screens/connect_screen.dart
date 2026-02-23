@@ -30,7 +30,8 @@ class _ConnectScreenState extends State<ConnectScreen>
   final _udpService = UdpDiscoveryService();
 
   final List<String> _discoveredIPs = [];
-  bool _scanning = false;
+  bool _scanning =
+      true; // true from the start so first frame shows "Looking for servers…"
   bool _connecting = false;
   String? _errorMessage;
 
@@ -70,24 +71,19 @@ class _ConnectScreenState extends State<ConnectScreen>
 
   // ── UDP scan ─────────────────────────────────────────────────────────────────
 
-  void _startScan() {
+  Future<void> _startScan() async {
     setState(() {
       _scanning = true;
       _discoveredIPs.clear();
     });
     _udpService.reset();
-    _udpService
-        .discover(timeout: const Duration(seconds: 10))
-        .listen(
-          (ip) {
-            if (mounted) {
-              setState(() => _discoveredIPs.add(ip));
-            }
-          },
-          onDone: () {
-            if (mounted) setState(() => _scanning = false);
-          },
-        );
+
+    // discover() now uses a proper listen() and closes after 5 s.
+    await for (final ip in _udpService.discover()) {
+      if (mounted) setState(() => _discoveredIPs.add(ip));
+    }
+
+    if (mounted) setState(() => _scanning = false);
   }
 
   // ── Connect ───────────────────────────────────────────────────────────────────
@@ -173,6 +169,7 @@ class _ConnectScreenState extends State<ConnectScreen>
                     scanning: _scanning,
                     found: _discoveredIPs.isNotEmpty,
                     pulseAnim: _pulseAnim,
+                    onRescan: _startScan,
                   ),
                   const SizedBox(height: 12),
 
@@ -194,6 +191,8 @@ class _ConnectScreenState extends State<ConnectScreen>
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Server IP',
+                      hintText: 'e.g. 192.168.1.42',
+                      hintStyle: TextStyle(color: Colors.white24),
                       labelStyle: TextStyle(color: Colors.white54),
                       prefixIcon: Icon(
                         Icons.computer,
@@ -301,11 +300,13 @@ class _ScanRow extends StatelessWidget {
     required this.scanning,
     required this.found,
     required this.pulseAnim,
+    required this.onRescan,
   });
 
   final bool scanning;
   final bool found;
   final Animation<double> pulseAnim;
+  final VoidCallback onRescan;
 
   @override
   Widget build(BuildContext context) {
@@ -313,25 +314,52 @@ class _ScanRow extends StatelessWidget {
         ? 'Looking for servers…'
         : found
         ? 'Server found — tap to connect'
-        : 'Searching…';
-    return Row(
+        : 'No servers found — enter IP manually';
+
+    final showRescan = !scanning && !found;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AnimatedBuilder(
-          animation: pulseAnim,
-          builder: (_, _) => Opacity(
-            opacity: scanning ? pulseAnim.value : (found ? 1.0 : 0.4),
-            child: Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: found && !scanning ? Colors.green : Colors.blue,
-                shape: BoxShape.circle,
+        Row(
+          children: [
+            AnimatedBuilder(
+              animation: pulseAnim,
+              builder: (_, _) => Opacity(
+                opacity: scanning ? pulseAnim.value : (found ? 1.0 : 0.4),
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: found && !scanning ? Colors.green : Colors.blue,
+                    shape: BoxShape.circle,
+                  ),
+                ),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Text(label, style: Theme.of(context).textTheme.bodySmall),
+          ],
         ),
-        const SizedBox(width: 8),
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
+        if (showRescan) ...[
+          const SizedBox(height: 8),
+          GestureDetector(
+            onTap: onRescan,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.refresh, color: Colors.blue, size: 15),
+                const SizedBox(width: 4),
+                Text(
+                  'Scan again',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: Colors.blue),
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

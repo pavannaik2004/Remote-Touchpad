@@ -72,8 +72,29 @@ class BroadcastService:
 
     # ── Broadcast loop ───────────────────────────────────────────────────────
 
+    @staticmethod
+    def _subnet_broadcast(ip: str) -> str:
+        """Return the directed broadcast address for the /24 subnet containing *ip*.
+
+        Using the directed broadcast (e.g. 192.168.1.255) instead of the
+        limited broadcast (255.255.255.255) is essential because most home
+        routers and Wi-Fi APs *do not* forward limited broadcasts to wireless
+        clients — so a phone on Wi-Fi would never receive them.  Directed
+        broadcasts stay within the subnet and are forwarded correctly.
+
+        Falls back to 255.255.255.255 if the subnet cannot be determined.
+        """
+        import ipaddress
+        try:
+            net = ipaddress.IPv4Network(f"{ip}/24", strict=False)
+            return str(net.broadcast_address)
+        except Exception:
+            return "255.255.255.255"
+
     def _loop(self) -> None:
         message = f"{BEACON_PREFIX}:{self._ip}:{self._server_port}".encode("utf-8")
+        broadcast_addr = self._subnet_broadcast(self._ip)
+        self._log.info("Using broadcast address: %s", broadcast_addr)
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -83,9 +104,9 @@ class BroadcastService:
         try:
             while self._running:
                 try:
-                    sock.sendto(message, ("255.255.255.255", self._broadcast_port))
-                    self._log.debug("Beacon → 255.255.255.255:%d  %s",
-                                    self._broadcast_port, message.decode())
+                    sock.sendto(message, (broadcast_addr, self._broadcast_port))
+                    self._log.debug("Beacon → %s:%d  %s",
+                                    broadcast_addr, self._broadcast_port, message.decode())
                 except OSError as exc:
                     self._log.warning("Beacon send error: %s", exc)
 

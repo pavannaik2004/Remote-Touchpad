@@ -292,12 +292,48 @@ class RemoteTouchpadApp(tk.Tk):
 
     def _build_window(self) -> None:
         self.title("Remote Touchpad")
+        # Set window / taskbar icon using transparent PNG via PIL ImageTk
+        try:
+            from PIL import Image, ImageTk
+            if getattr(sys, "frozen", False):
+                _icon_path = os.path.join(sys._MEIPASS, "icon.png")  # type: ignore[attr-defined]
+            else:
+                _icon_path = os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    "icon.png",
+                )
+            _img = Image.open(_icon_path).convert("RGBA")
+            self._app_icon = ImageTk.PhotoImage(_img)  # keep reference alive
+            self.iconphoto(True, self._app_icon)
+        except Exception:
+            pass
         self.configure(bg=M3["bg"])
         self.resizable(True, True)
         self.minsize(680, 620)
         self.update_idletasks()
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
         self.geometry(f"{WIN_W}x{WIN_H}+{(sw-WIN_W)//2}+{(sh-WIN_H)//2}")
+        # Color the Windows title bar to match the app background using DWM API
+        try:
+            import ctypes, ctypes.wintypes
+            DWMWA_CAPTION_COLOR = 35
+            DWMWA_TEXT_COLOR    = 36
+            def _hex_to_colorref(hex_color: str) -> int:
+                # COLORREF is 0x00BBGGRR
+                h = hex_color.lstrip("#")
+                r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+                return (b << 16) | (g << 8) | r
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            bg_colorref   = ctypes.wintypes.DWORD(_hex_to_colorref(M3["bg"]))
+            text_colorref = ctypes.wintypes.DWORD(_hex_to_colorref(M3["on_surface"]))
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_CAPTION_COLOR,
+                ctypes.byref(bg_colorref), ctypes.sizeof(bg_colorref))
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_TEXT_COLOR,
+                ctypes.byref(text_colorref), ctypes.sizeof(text_colorref))
+        except Exception:
+            pass
         # Let the single outer column/row stretch so the window fills on resize
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)

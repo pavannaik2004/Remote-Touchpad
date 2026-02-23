@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../services/gyro_service.dart';
 import '../services/tcp_service.dart';
@@ -38,6 +39,7 @@ class _GyroScreenState extends State<GyroScreen> {
       final (dx, dy) = delta;
       widget.tcpService.send('MOVE:$dx:$dy');
     });
+    WakelockPlus.enable();
   }
 
   void _send(String cmd) => widget.tcpService.send(cmd);
@@ -71,7 +73,10 @@ class _GyroScreenState extends State<GyroScreen> {
   // ── Build ─────────────────────────────────────────────────────────────────────
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) {    // Update gyro orientation whenever the widget rebuilds with a new orientation
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    _gyro.isLandscape = isLandscape;
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
@@ -265,6 +270,7 @@ class _GyroScreenState extends State<GyroScreen> {
 
   @override
   void dispose() {
+    WakelockPlus.disable();
     _gyroSub?.cancel();
     _gyro.dispose();
     _connSub?.cancel();

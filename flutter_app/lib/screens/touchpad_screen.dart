@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../services/tcp_service.dart';
 import '../theme.dart';
@@ -81,6 +82,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
     // Keep screen on while touchpad is active
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    WakelockPlus.enable();
   }
 
   // ── Command helpers ──────────────────────────────────────────────────────────
@@ -279,72 +281,94 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Stack(
-          children: [
-            // ── Touchpad surface ───────────────────────────────────────────────
-            Positioned.fill(
-              child: Listener(
-                onPointerDown: _onPointerDown,
-                onPointerMove: _onPointerMove,
-                onPointerUp: _onPointerUp,
-                onPointerCancel: _onPointerCancel,
-                behavior: HitTestBehavior.opaque,
-                child: GestureDetector(
-                  child: Container(
-                    margin: const EdgeInsets.fromLTRB(12, 56, 12, 72),
-                    decoration: BoxDecoration(
-                      color: Colors.black,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.divider, width: 1),
+        child: OrientationBuilder(
+          builder: (context, orientation) {
+            final isLandscape = orientation == Orientation.landscape;
+            return Stack(
+              children: [
+                // ── Touchpad surface ─────────────────────────────────────────
+                Positioned.fill(
+                  child: Listener(
+                    onPointerDown: _onPointerDown,
+                    onPointerMove: _onPointerMove,
+                    onPointerUp: _onPointerUp,
+                    onPointerCancel: _onPointerCancel,
+                    behavior: HitTestBehavior.opaque,
+                    child: GestureDetector(
+                      child: Container(
+                        margin: isLandscape
+                            ? const EdgeInsets.fromLTRB(12, 56, 68, 12)
+                            : const EdgeInsets.fromLTRB(12, 56, 12, 72),
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppTheme.divider, width: 1),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
 
-            // ── Top status bar ────────────────────────────────────────────────
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _StatusBar(
-                connected: _connected,
-                serverIp: widget.serverIp,
-                sensitivity: _sensitivity,
-                onSensitivityChanged: (v) => setState(() => _sensitivity = v),
-              ),
-            ),
-
-            // ── Bottom toolbar ────────────────────────────────────────────────
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: _BottomToolbar(
-                showKeyboard: _showKeyboard,
-                onKeyboardToggle: () =>
-                    setState(() => _showKeyboard = !_showKeyboard),
-                onGyroToggle: _openGyroMode,
-                onDisconnect: _disconnect,
-              ),
-            ),
-
-            // ── Keyboard panel ────────────────────────────────────────────────
-            if (_showKeyboard)
-              Positioned.fill(
-                child: GestureDetector(
-                  onTap: () => setState(() => _showKeyboard = false),
-                  child: Container(color: Colors.transparent),
+                // ── Top status bar ────────────────────────────────────────────
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _StatusBar(
+                    connected: _connected,
+                    serverIp: widget.serverIp,
+                    sensitivity: _sensitivity,
+                    onSensitivityChanged: (v) =>
+                        setState(() => _sensitivity = v),
+                  ),
                 ),
-              ),
-            KeyboardPanel(
-              visible: _showKeyboard,
-              onClose: () => setState(() => _showKeyboard = false),
-              onSendKey: (text) => _send('KEY:$text'),
-              onEnter: () => _send('ENTER'),
-              onBackspace: () => _send('BACKSPACE'),
-            ),
-          ],
+
+                // ── Toolbar (bottom in portrait, right side in landscape) ─────
+                if (isLandscape)
+                  Positioned(
+                    top: 48, // below status bar
+                    right: 0,
+                    bottom: 0,
+                    child: _SideToolbar(
+                      showKeyboard: _showKeyboard,
+                      onKeyboardToggle: () =>
+                          setState(() => _showKeyboard = !_showKeyboard),
+                      onGyroToggle: _openGyroMode,
+                      onDisconnect: _disconnect,
+                    ),
+                  )
+                else
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: _BottomToolbar(
+                      showKeyboard: _showKeyboard,
+                      onKeyboardToggle: () =>
+                          setState(() => _showKeyboard = !_showKeyboard),
+                      onGyroToggle: _openGyroMode,
+                      onDisconnect: _disconnect,
+                    ),
+                  ),
+
+                // ── Keyboard panel ────────────────────────────────────────────
+                if (_showKeyboard)
+                  Positioned.fill(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _showKeyboard = false),
+                      child: Container(color: Colors.transparent),
+                    ),
+                  ),
+                KeyboardPanel(
+                  visible: _showKeyboard,
+                  onClose: () => setState(() => _showKeyboard = false),
+                  onSendKey: (text) => _send('KEY:$text'),
+                  onEnter: () => _send('ENTER'),
+                  onBackspace: () => _send('BACKSPACE'),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -368,6 +392,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   @override
   void dispose() {
+    WakelockPlus.disable();
     _longPressTimer?.cancel();
     _connSub?.cancel();
     if (_dragging) _send('DRAG_END');
@@ -503,6 +528,53 @@ class _SensitivitySheetState extends State<_SensitivitySheet> {
               '${_val.toStringAsFixed(1)}×',
               style: const TextStyle(color: Colors.white54, fontSize: 13),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ── Side toolbar (landscape) ─────────────────────────────────────────────────
+
+class _SideToolbar extends StatelessWidget {
+  const _SideToolbar({
+    required this.showKeyboard,
+    required this.onKeyboardToggle,
+    required this.onGyroToggle,
+    required this.onDisconnect,
+  });
+
+  final bool showKeyboard;
+  final VoidCallback onKeyboardToggle;
+  final VoidCallback onGyroToggle;
+  final VoidCallback onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 56,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      color: AppTheme.toolbar,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _ToolbarBtn(
+            icon: Icons.keyboard,
+            tooltip: 'Keyboard',
+            onTap: onKeyboardToggle,
+            active: showKeyboard,
+          ),
+          _ToolbarBtn(
+            icon: Icons.threed_rotation,
+            tooltip: 'Gyro Mode',
+            onTap: onGyroToggle,
+          ),
+          _ToolbarBtn(
+            icon: Icons.link_off,
+            tooltip: 'Disconnect',
+            onTap: onDisconnect,
+            color: Colors.redAccent,
           ),
         ],
       ),

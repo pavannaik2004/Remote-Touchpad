@@ -13,6 +13,9 @@ class GyroService {
 
   double sensitivity = 1.0;
 
+  /// Set to true when the device is held in landscape so the axes are remapped.
+  bool isLandscape = false;
+
   StreamSubscription<GyroscopeEvent>? _sub;
   DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -37,15 +40,26 @@ class GyroService {
     if (now.difference(_lastEmit) < _throttle) return;
     _lastEmit = now;
 
-    // Gyro axes (per spec):
-    //   event.y positive → cursor LEFT  (dx negative)
-    //   event.y negative → cursor RIGHT (dx positive)
-    //   event.x positive → cursor UP    (dy negative)
-    //   event.x negative → cursor DOWN  (dy positive)
-    //   event.z → discarded
     final scale = _baseScale * sensitivity;
-    final dx = (-event.y * scale).round();
-    final dy = (-event.x * scale).round();
+    int dx, dy;
+
+    if (isLandscape) {
+      // Landscape mapping (phone rotated 90°):
+      //   event.x positive → cursor LEFT  (dx negative)
+      //   event.x negative → cursor RIGHT (dx positive)
+      //   event.y positive → cursor DOWN  (dy positive)
+      //   event.y negative → cursor UP    (dy negative)
+      dx = (-event.x * scale).round();
+      dy = (event.y * scale).round();
+    } else {
+      // Portrait mapping:
+      //   event.y positive → cursor LEFT  (dx negative)
+      //   event.y negative → cursor RIGHT (dx positive)
+      //   event.x positive → cursor UP    (dy negative)
+      //   event.x negative → cursor DOWN  (dy positive)
+      dx = (-event.y * scale).round();
+      dy = (-event.x * scale).round();
+    }
 
     if (dx != 0 || dy != 0) {
       _controller.add((dx, dy));

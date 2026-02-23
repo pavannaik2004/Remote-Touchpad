@@ -1,0 +1,8 @@
+# Copy this file to android/key.properties (never commit key.properties!)
+# Generate keystore with:
+#   keytool -genkey -v -keystore release.jks -keyalias release -keyalg RSA -keysize 2048 -validity 10000
+
+storePassword=<your-keystore-password>
+keyPassword=<your-key-password>
+keyAlias=release
+storeFile=<absolute-or-relative-path-to-release.jks>
