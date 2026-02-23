@@ -1,2 +1,71 @@
-.vscode
-prd.md
+# ─── Flutter / Dart ───────────────────────────────────────────────────────────
+flutter_app/.dart_tool/
+flutter_app/.flutter-plugins
+flutter_app/.flutter-plugins-dependencies
+flutter_app/.packages
+flutter_app/.pub-cache/
+flutter_app/.pub/
+flutter_app/build/
+flutter_app/*.iml
+
+# Android
+flutter_app/android/.gradle/
+flutter_app/android/local.properties
+flutter_app/android/captures/
+flutter_app/android/key.properties
+flutter_app/android/app/google-services.json
+*.keystore
+*.jks
+
+# iOS / macOS
+flutter_app/ios/Flutter/Flutter.framework
+flutter_app/ios/Flutter/Flutter.podspec
+flutter_app/ios/.symlinks/
+flutter_app/ios/Pods/
+flutter_app/ios/Runner/GeneratedPluginRegistrant.*
+flutter_app/macos/Flutter/GeneratedPluginRegistrant.swift
+flutter_app/macos/.symlinks/
+flutter_app/macos/Pods/
+
+# Generated files
+flutter_app/lib/generated_plugin_registrant.dart
+
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Distribution / packaging
+dist/
+*.egg-info/
+.eggs/
+
+# PyInstaller build output
+windows_server/build/
+windows_server/dist/
+*.spec.bak
+
+# Environment & secrets
+.env
+.env.*
+*.env
+
+# ─── VS Code ──────────────────────────────────────────────────────────────────
+.vscode/settings.json
+.vscode/launch.json
+.vscode/tasks.json
+.vscode/extensions.json
+*.code-workspace
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
