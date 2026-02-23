@@ -1,0 +1,9 @@
+[2026-02-22 20:00:16] [INFO] [Main] ==================================================
+[2026-02-22 20:00:16] [INFO] [Main]   Remote Touchpad Server  
+[2026-02-22 20:00:16] [INFO] [Main] ==================================================
+[2026-02-22 20:00:16] [INFO] [Main] Binding to 0.0.0.0:8080
+[2026-02-22 20:00:16] [INFO] [Main] Press Ctrl+C to stop the server.
+[2026-02-22 20:00:16] [INFO] [ActionExecutor] ActionExecutor ready.
+[2026-02-22 20:00:16] [INFO] [CommandParser] CommandParser ready. Registered 13 commands.
+[2026-02-22 20:00:16] [INFO] [ConnectionManager] Server listening on 0.0.0.0:8080
+[2026-02-22 20:00:16] [INFO] [ConnectionManager] Waiting for a connectionà

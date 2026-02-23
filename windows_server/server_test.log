@@ -1,0 +1,30 @@
+[2026-02-22 20:33:37] [INFO] [Main] ==================================================
+[2026-02-22 20:33:37] [INFO] [Main]   Remote Touchpad Server  
+[2026-02-22 20:33:37] [INFO] [Main] ==================================================
+[2026-02-22 20:33:37] [INFO] [Main] Binding to 0.0.0.0:5000
+[2026-02-22 20:33:37] [INFO] [Main] Press Ctrl+C to stop the server.
+[2026-02-22 20:33:37] [INFO] [ActionExecutor] ActionExecutor ready.
+[2026-02-22 20:33:37] [INFO] [CommandParser] CommandParser ready. Registered 13 commands.
+[2026-02-22 20:33:37] [INFO] [ConnectionManager] Server listening on 0.0.0.0:5000
+[2026-02-22 20:33:37] [INFO] [ConnectionManager] Waiting for a connectionà
+[2026-02-22 20:33:39] [INFO] [ConnectionManager] Client connected: 127.0.0.1:62706
+[2026-02-22 20:33:42] [WARNING] [CommandParser] Unknown command: 'FOOBAR'
+[2026-02-22 20:33:42] [ERROR] [CommandParser] Argument error for 'MOVE:10': MOVE requires <dx> and <dy>
+[2026-02-22 20:33:42] [ERROR] [CommandParser] Argument error for 'MOVE:abc:xyz': invalid literal for int() with base 10: 'abc'
+[2026-02-22 20:33:43] [ERROR] [CommandParser] Argument error for 'SCROLL:hello': invalid literal for int() with base 10: 'hello'
+[2026-02-22 20:33:43] [INFO] [ConnectionManager] Client disconnected: 127.0.0.1:62706
+[2026-02-22 20:33:43] [INFO] [ConnectionManager] Waiting for a connectionà
+[2026-02-22 21:30:39] [INFO] [ConnectionManager] Client connected: 127.0.0.1:62782
+[2026-02-22 21:30:43] [WARNING] [CommandParser] Unknown command: 'FOOBAR'
+[2026-02-22 21:30:43] [ERROR] [CommandParser] Argument error for 'MOVE:10': MOVE requires <dx> and <dy>
+[2026-02-22 21:30:43] [ERROR] [CommandParser] Argument error for 'MOVE:abc:xyz': invalid literal for int() with base 10: 'abc'
+[2026-02-22 21:30:43] [ERROR] [CommandParser] Argument error for 'SCROLL:hello': invalid literal for int() with base 10: 'hello'
+[2026-02-22 21:30:44] [INFO] [ConnectionManager] Client disconnected: 127.0.0.1:62782
+[2026-02-22 21:30:44] [INFO] [ConnectionManager] Waiting for a connectionà
+[2026-02-22 22:22:20] [INFO] [ConnectionManager] Client connected: 127.0.0.1:59701
+[2026-02-22 22:22:23] [WARNING] [CommandParser] Unknown command: 'FOOBAR'
+[2026-02-22 22:22:23] [ERROR] [CommandParser] Argument error for 'MOVE:10': MOVE requires <dx> and <dy>
+[2026-02-22 22:22:24] [ERROR] [CommandParser] Argument error for 'MOVE:abc:xyz': invalid literal for int() with base 10: 'abc'
+[2026-02-22 22:22:24] [ERROR] [CommandParser] Argument error for 'SCROLL:hello': invalid literal for int() with base 10: 'hello'
+[2026-02-22 22:22:24] [INFO] [ConnectionManager] Client disconnected: 127.0.0.1:59701
+[2026-02-22 22:22:24] [INFO] [ConnectionManager] Waiting for a connectionà
