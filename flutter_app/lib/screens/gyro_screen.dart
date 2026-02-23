@@ -7,6 +7,7 @@ import '../services/gyro_service.dart';
 import '../services/tcp_service.dart';
 import '../theme.dart';
 import '../widgets/keyboard_panel.dart';
+import 'connect_screen.dart';
 
 class GyroScreen extends StatefulWidget {
   const GyroScreen({super.key, required this.tcpService});
@@ -41,6 +42,27 @@ class _GyroScreenState extends State<GyroScreen> {
 
   void _send(String cmd) => widget.tcpService.send(cmd);
 
+  void _disconnect() {
+    widget.tcpService.disconnect();
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const ConnectScreen()));
+  }
+
+  void _showSensitivitySheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => _GyroSensSheet(
+        value: _gyro.sensitivity,
+        onChanged: (v) => setState(() => _gyro.sensitivity = v),
+      ),
+    );
+  }
+
   void _click(String btn) {
     HapticFeedback.lightImpact();
     _send('CLICK:$btn');
@@ -71,14 +93,6 @@ class _GyroScreenState extends State<GyroScreen> {
               ),
             ),
 
-            // Scroll strip on right edge
-            Positioned(
-              top: 80,
-              bottom: 72,
-              right: 0,
-              child: _ScrollStrip(onScroll: (v) => _send('SCROLL:$v')),
-            ),
-
             // Keyboard panel
             if (_showKeyboard)
               Positioned.fill(
@@ -107,12 +121,6 @@ class _GyroScreenState extends State<GyroScreen> {
       color: AppTheme.toolbar,
       child: Row(
         children: [
-          // Back to touchpad
-          IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white54, size: 20),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          const SizedBox(width: 4),
           // Connection dot
           Container(
             width: 8,
@@ -128,23 +136,10 @@ class _GyroScreenState extends State<GyroScreen> {
             style: TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const Spacer(),
-          const Text(
-            'Sensitivity',
-            style: TextStyle(color: Colors.white38, fontSize: 11),
-          ),
-          SizedBox(
-            width: 120,
-            child: Slider(
-              value: _gyro.sensitivity,
-              min: 0.2,
-              max: 3.0,
-              divisions: 28,
-              activeColor: Colors.blue,
-              inactiveColor: AppTheme.divider,
-              onChanged: (v) {
-                setState(() => _gyro.sensitivity = v);
-              },
-            ),
+          IconButton(
+            icon: const Icon(Icons.tune, size: 20, color: Colors.white54),
+            tooltip: 'Sensitivity',
+            onPressed: () => _showSensitivitySheet(context),
           ),
         ],
       ),
@@ -159,7 +154,7 @@ class _GyroScreenState extends State<GyroScreen> {
           child: GestureDetector(
             onTap: () => _click('LEFT'),
             child: Container(
-              margin: const EdgeInsets.fromLTRB(16, 24, 8, 24),
+              margin: const EdgeInsets.fromLTRB(16, 24, 4, 24),
               decoration: BoxDecoration(
                 color: Colors.transparent,
                 border: Border.all(
@@ -192,12 +187,18 @@ class _GyroScreenState extends State<GyroScreen> {
           ),
         ),
 
+        // Center scroll strip
+        _ScrollStrip(
+          onScroll: (v) => _send('SCROLL:${v.toStringAsFixed(3)}'),
+          onFling: (v) => _send('SCROLL_FLING:${v.toStringAsFixed(3)}'),
+        ),
+
         // Right click
         Expanded(
           child: GestureDetector(
             onTap: () => _click('RIGHT'),
             child: Container(
-              margin: const EdgeInsets.fromLTRB(8, 24, 16, 24),
+              margin: const EdgeInsets.fromLTRB(4, 24, 16, 24),
               decoration: BoxDecoration(
                 color: Colors.transparent,
                 border: Border.all(color: Colors.white24, width: 1.5),
@@ -239,32 +240,23 @@ class _GyroScreenState extends State<GyroScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _ToolbarBtn(
-            icon: Icons.mouse,
-            tooltip: 'Left Click',
-            onTap: () => _click('LEFT'),
-          ),
-          _ToolbarBtn(
-            icon: Icons.ads_click,
-            tooltip: 'Right Click',
-            onTap: () => _click('RIGHT'),
-          ),
-          _ToolbarBtn(
             icon: Icons.keyboard,
             tooltip: 'Keyboard',
             onTap: () => setState(() => _showKeyboard = !_showKeyboard),
             active: _showKeyboard,
           ),
+          // Gyro active — tap to go back to touchpad mode
           _ToolbarBtn(
-            icon: Icons.screen_rotation,
-            tooltip: 'Gyro Mode (active)',
-            onTap: () {},
+            icon: Icons.touch_app,
+            tooltip: 'Switch to Touchpad',
+            onTap: () => Navigator.of(context).pop(),
             active: true,
           ),
           _ToolbarBtn(
             icon: Icons.link_off,
-            tooltip: 'Back to Touchpad',
-            onTap: () => Navigator.of(context).pop(),
-            color: Colors.white38,
+            tooltip: 'Disconnect',
+            onTap: _disconnect,
+            color: Colors.redAccent,
           ),
         ],
       ),
@@ -282,61 +274,35 @@ class _GyroScreenState extends State<GyroScreen> {
 
 // ── Scroll strip ──────────────────────────────────────────────────────────────
 
-class _ScrollStrip extends StatefulWidget {
-  const _ScrollStrip({required this.onScroll});
-  final void Function(int value) onScroll;
-
-  @override
-  State<_ScrollStrip> createState() => _ScrollStripState();
-}
-
-class _ScrollStripState extends State<_ScrollStrip> {
-  double? _startY;
-  double _thumbY = 0.5; // 0.0 = top, 1.0 = bottom
+/// Thin vertical touchpad strip between L/R click buttons.
+/// Swipe up = scroll up, swipe down = scroll down (natural feel).
+/// Scroll delta is sent as float; fling inertia is handled by the server.
+class _ScrollStrip extends StatelessWidget {
+  const _ScrollStrip({required this.onScroll, required this.onFling});
+  final void Function(double value) onScroll;
+  final void Function(double velocity) onFling;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onVerticalDragStart: (d) => _startY = d.localPosition.dy,
       onVerticalDragUpdate: (d) {
-        if (_startY == null) return;
-        final dy = d.localPosition.dy - _startY!;
-        _startY = d.localPosition.dy;
-
-        // Update thumb visual position
-        final h = context.size?.height ?? 200;
-        setState(() => _thumbY = (_thumbY + dy / h).clamp(0.0, 1.0));
-
-        // Scroll: drag up = positive, drag down = negative
-        final scrollAmt = (-dy * 0.3).round();
-        if (scrollAmt != 0) widget.onScroll(scrollAmt);
+        final delta = d.delta.dy * 1.5;
+        if (delta.abs() > 0.1) onScroll(delta);
+      },
+      onVerticalDragEnd: (d) {
+        // Convert pixels/s → per-tick velocity (60 Hz), 3x multiplier for strong fling
+        final velocity = d.velocity.pixelsPerSecond.dy * 3.0 / 60.0;
+        onFling(velocity);
       },
       child: Container(
-        width: 28,
+        width: 30,
+        margin: const EdgeInsets.symmetric(vertical: 32),
         decoration: BoxDecoration(
-          color: AppTheme.card,
-          borderRadius: const BorderRadius.horizontal(left: Radius.circular(8)),
+          color: Colors.white10,
+          borderRadius: BorderRadius.circular(10),
         ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final thumbTop = _thumbY * (constraints.maxHeight - 32);
-            return Stack(
-              children: [
-                Positioned(
-                  top: thumbTop,
-                  left: 8,
-                  right: 8,
-                  child: Container(
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: Colors.blue.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
+        child: const Center(
+          child: Icon(Icons.swap_vert, color: Colors.white24, size: 18),
         ),
       ),
     );
@@ -373,6 +339,81 @@ class _ToolbarBtn extends StatelessWidget {
           height: 52,
           child: Icon(icon, color: iconColor, size: 22),
         ),
+      ),
+    );
+  }
+}
+
+// ── Gyro sensitivity bottom sheet ─────────────────────────────────────────
+
+class _GyroSensSheet extends StatefulWidget {
+  const _GyroSensSheet({required this.value, required this.onChanged});
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  @override
+  State<_GyroSensSheet> createState() => _GyroSensSheetState();
+}
+
+class _GyroSensSheetState extends State<_GyroSensSheet> {
+  late double _val;
+
+  @override
+  void initState() {
+    super.initState();
+    _val = widget.value;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Gyro Sensitivity',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const Text(
+                'Slow',
+                style: TextStyle(color: Colors.white38, fontSize: 12),
+              ),
+              Expanded(
+                child: Slider(
+                  value: _val,
+                  min: 0.2,
+                  max: 3.0,
+                  divisions: 28,
+                  activeColor: Colors.blue,
+                  inactiveColor: AppTheme.divider,
+                  onChanged: (v) {
+                    setState(() => _val = v);
+                    widget.onChanged(v);
+                  },
+                ),
+              ),
+              const Text(
+                'Fast',
+                style: TextStyle(color: Colors.white38, fontSize: 12),
+              ),
+            ],
+          ),
+          Center(
+            child: Text(
+              '${_val.toStringAsFixed(1)}×',
+              style: const TextStyle(color: Colors.white54, fontSize: 13),
+            ),
+          ),
+        ],
       ),
     );
   }

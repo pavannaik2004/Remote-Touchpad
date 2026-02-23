@@ -10,7 +10,8 @@ Supported actions
 -----------------
 move(dx, dy)       – relative cursor movement
 click(button)      – left / right click
-scroll(value)      – vertical scroll (positive = up)
+scroll(value)      – vertical scroll delta  (float, positive = up; cancels fling)
+scroll_fling(vel)  – start scroll inertia   (float per-tick velocity, server decays at 60 Hz)
 key(text)          – type arbitrary text
 enter()            – press Enter
 backspace()        – press Backspace
@@ -23,6 +24,11 @@ drag_start()       – hold primary mouse button
 drag_end()         – release primary mouse button
 """
 
+import ctypes
+import ctypes.wintypes
+import threading
+import time
+
 import pyautogui
 import keyboard
 
@@ -33,6 +39,13 @@ from utils.logger import get_logger
 pyautogui.FAILSAFE = config.PYAUTOGUI_FAILSAFE
 pyautogui.PAUSE = 0
 
+# ── Win32 mouse_event wrapper for lowest-latency relative moves ───────────────
+_MOUSEEVENTF_MOVE = 0x0001
+
+def _raw_move(dx: int, dy: int) -> None:
+    """Apply a relative mouse move using Win32 mouse_event (no pyautogui overhead)."""
+    ctypes.windll.user32.mouse_event(_MOUSEEVENTF_MOVE, dx, dy, 0, 0)
+
 
 class ActionExecutor:
     def __init__(self) -> None:
@@ -40,17 +53,78 @@ class ActionExecutor:
         self._dragging: bool = False
         # Adjustable sensitivity multiplier – can be updated live from the GUI
         self.sensitivity: float = 1.0
-        self._log.info("ActionExecutor ready.")
+
+        # ── 60 FPS smooth movement loop ────────────────────────────────────
+        # Incoming MOVE commands accumulate here; the loop drains them at 60 Hz.
+        self._pending_dx: float = 0.0
+        self._pending_dy: float = 0.0
+        # Scroll accumulation and fling inertia (same loop, same lock)
+        self._pending_scroll: float = 0.0
+        self._scroll_velocity: float = 0.0   # per-tick fling; decays at 60 Hz
+        self._scroll_friction: float = 0.975
+        self._scroll_min_velocity: float = 0.5
+        self._move_lock = threading.Lock()
+        self._loop_running = True
+        self._move_thread = threading.Thread(
+            target=self._movement_loop, daemon=True, name="MoveLoop"
+        )
+        self._move_thread.start()
+
+        self._log.info("ActionExecutor ready (60 FPS move loop active).")
+
+    def _movement_loop(self) -> None:
+        """Drain accumulated move/scroll deltas at ~60 FPS with sub-unit precision."""
+        interval = 1.0 / 60
+        accum_x: float = 0.0
+        accum_y: float = 0.0
+        accum_scroll: float = 0.0
+        while self._loop_running:
+            t0 = time.perf_counter()
+
+            with self._move_lock:
+                accum_x += self._pending_dx
+                accum_y += self._pending_dy
+                self._pending_dx = 0.0
+                self._pending_dy = 0.0
+                # Scroll: drain pending delta + step fling inertia
+                accum_scroll += self._pending_scroll
+                self._pending_scroll = 0.0
+                self._scroll_velocity *= self._scroll_friction
+                if abs(self._scroll_velocity) < self._scroll_min_velocity:
+                    self._scroll_velocity = 0.0
+                accum_scroll += self._scroll_velocity
+
+            move_x = int(accum_x)
+            move_y = int(accum_y)
+            accum_x -= move_x   # keep sub-pixel remainder
+            accum_y -= move_y
+
+            if move_x != 0 or move_y != 0:
+                try:
+                    _raw_move(move_x, move_y)
+                except Exception as exc:
+                    self._log.error("_movement_loop move failed: %s", exc)
+
+            scroll_ticks = int(accum_scroll)
+            accum_scroll -= scroll_ticks   # keep sub-unit remainder
+            if scroll_ticks != 0:
+                try:
+                    pyautogui.scroll(scroll_ticks)
+                except Exception as exc:
+                    self._log.error("_movement_loop scroll failed: %s", exc)
+
+            elapsed = time.perf_counter() - t0
+            sleep_t = interval - elapsed
+            if sleep_t > 0:
+                time.sleep(sleep_t)
 
     # ── Cursor ──────────────────────────────────────────────────────────────
 
-    def move(self, dx: int, dy: int) -> None:
-        try:
-            scaled_dx = int(dx * self.sensitivity)
-            scaled_dy = int(dy * self.sensitivity)
-            pyautogui.moveRel(scaled_dx, scaled_dy, duration=config.MOVE_DURATION)
-        except Exception as exc:
-            self._log.error("move(%d, %d) failed: %s", dx, dy, exc)
+    def move(self, dx: float, dy: float) -> None:
+        """Accumulate float delta; the 60 FPS loop applies it smoothly."""
+        with self._move_lock:
+            self._pending_dx += dx * self.sensitivity
+            self._pending_dy += dy * self.sensitivity
 
     # ── Click ────────────────────────────────────────────────────────────────
 
@@ -66,11 +140,17 @@ class ActionExecutor:
 
     # ── Scroll ───────────────────────────────────────────────────────────────
 
-    def scroll(self, value: int) -> None:
-        try:
-            pyautogui.scroll(value)
-        except Exception as exc:
-            self._log.error("scroll(%d) failed: %s", value, exc)
+    def scroll(self, value: float) -> None:
+        """Accumulate scroll delta; the 60 FPS loop dispatches with sub-unit precision.
+        Calling this also cancels any active fling inertia (finger is touching)."""
+        with self._move_lock:
+            self._pending_scroll += value
+            self._scroll_velocity = 0.0  # active touch overrides inertia
+
+    def scroll_fling(self, velocity: float) -> None:
+        """Start scroll inertia at the given per-tick velocity; decays at 60 FPS."""
+        with self._move_lock:
+            self._scroll_velocity = velocity
 
     # ── Keyboard ─────────────────────────────────────────────────────────────
 
@@ -143,3 +223,9 @@ class ActionExecutor:
             self._dragging = False
         except Exception as exc:
             self._log.error("drag_end() failed: %s", exc)
+
+    # ── Lifecycle ────────────────────────────────────────────────────────────
+
+    def shutdown(self) -> None:
+        """Stop the background movement loop (call on server exit)."""
+        self._loop_running = False

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../services/tcp_service.dart';
 import '../theme.dart';
 import '../widgets/keyboard_panel.dart';
+import 'connect_screen.dart';
 import 'gyro_screen.dart';
 
 class TouchpadScreen extends StatefulWidget {
@@ -45,10 +46,13 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   bool _scrollMode = false;
   static const double _scrollThreshold = 10.0;
 
+  // Last scroll delta – sent as SCROLL_FLING velocity when finger lifts
+  double _lastScrollDelta = 0;
+
   // Three/four-finger swipe state
   double _multiFingerStartY = 0;
   bool _multiFingerSwiped = false;
-  static const double _swipeThreshold = 40.0;
+  static const double _swipeThreshold = 22.0;
 
   // ── UI state ──────────────────────────────────────────────────────────────────
 
@@ -60,6 +64,13 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   double _sensitivity = 1.0;
 
+  // Raw deltas are sent immediately; the server's 60 FPS loop smooths them.
+
+  // ── Two-finger tap (right click) tracking ────────────────────────────
+
+  DateTime? _twoFingerDownTime;
+  bool _twoFingerMoved = false;
+  bool _twoFingerWasActive = false;
   @override
   void initState() {
     super.initState();
@@ -76,17 +87,24 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   void _send(String cmd) => widget.tcpService.send(cmd);
 
-  void _move(int dx, int dy) => _send('MOVE:$dx:$dy');
+  /// Send a relative move with sub-pixel precision; the server accumulates
+  /// and dispatches at 60 FPS for smooth OS-level cursor movement.
+  void _move(double dx, double dy) =>
+      _send('MOVE:${dx.toStringAsFixed(2)}:${dy.toStringAsFixed(2)}');
   void _click(String btn) {
     HapticFeedback.lightImpact();
     _send('CLICK:$btn');
   }
 
-  void _scroll(int value) => _send('SCROLL:$value');
+  void _scroll(double value) => _send('SCROLL:${value.toStringAsFixed(3)}');
+  void _scrollFling(double velocity) =>
+      _send('SCROLL_FLING:${velocity.toStringAsFixed(3)}');
 
   // ── Pointer event handlers ───────────────────────────────────────────────────
 
   void _onPointerDown(PointerDownEvent e) {
+    // Cancel any server-side scroll fling on new touch
+    _send('SCROLL_FLING:0.000');
     _pointers[e.pointer] = e.localPosition;
     _prevPositions[e.pointer] = e.localPosition;
 
@@ -105,6 +123,9 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
       });
     } else if (_fingerCount == 2) {
       _longPressTimer?.cancel();
+      _twoFingerDownTime = DateTime.now();
+      _twoFingerMoved = false;
+      _twoFingerWasActive = true;
       _twoFingerStartY =
           (_pointers.values.map((o) => o.dy).reduce((a, b) => a + b)) / 2;
       _scrollMode = false;
@@ -137,8 +158,8 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
         }
       }
 
-      if (dx.abs() > 0.5 || dy.abs() > 0.5) {
-        _move(dx.round(), dy.round());
+      if (dx.abs() > 0.1 || dy.abs() > 0.1) {
+        _move(dx, dy);
       }
     } else if (count == 2) {
       final avgY =
@@ -147,15 +168,18 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
       if (!_scrollMode && totalDelta.abs() > _scrollThreshold) {
         _scrollMode = true;
+        _twoFingerMoved = true;
         _twoFingerStartY = avgY;
       }
 
       if (_scrollMode) {
         final prev = _prevPositions[e.pointer] ?? e.localPosition;
         final dy = (e.localPosition.dy - prev.dy);
-        if (dy.abs() > 0.5) {
-          // Negative dy (scroll up) → positive scroll value
-          _scroll((-dy * 0.3).round());
+        if (dy.abs() > 0.1) {
+          // Positive dy (swipe down) → positive scroll value (scroll up)
+          final delta = dy * 1.5;
+          _lastScrollDelta = delta;
+          _scroll(delta);
         }
       }
     } else if (count >= 3 && !_multiFingerSwiped) {
@@ -200,10 +224,28 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
       if (_dragging) {
         _dragging = false;
         _send('DRAG_END');
+        _twoFingerWasActive = false;
         return;
       }
 
-      // Tap detection
+      // Two-finger tap → right click
+      if (_twoFingerWasActive && !_twoFingerMoved) {
+        final elapsed = _twoFingerDownTime == null
+            ? 999
+            : DateTime.now().difference(_twoFingerDownTime!).inMilliseconds;
+        if (elapsed < 350) {
+          _click('RIGHT');
+          _twoFingerWasActive = false;
+          _twoFingerDownTime = null;
+          _tapDownTime = null;
+          _tapDownPos = null;
+          return;
+        }
+      }
+      _twoFingerWasActive = false;
+      _twoFingerDownTime = null;
+
+      // Single-finger tap → left click
       if (_tapDownTime != null) {
         final elapsed = DateTime.now().difference(_tapDownTime!).inMilliseconds;
         if (elapsed < _tapMaxMs && _tapDownPos != null) {
@@ -214,6 +256,9 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
       _tapDownPos = null;
     } else if (wasTwoFinger && _scrollMode) {
       _scrollMode = false;
+      // Amplify last delta for a strong initial fling kick, server decays it
+      _scrollFling(_lastScrollDelta * 5.0);
+      _lastScrollDelta = 0;
     }
   }
 
@@ -225,13 +270,6 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
       _dragging = false;
       _send('DRAG_END');
     }
-  }
-
-  // ── Two-finger tap (right click) ─────────────────────────────────────────────
-  // Detected via GestureDetector overlay
-
-  void _onTwoFingerTap() {
-    if (!_scrollMode) _click('RIGHT');
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────────
@@ -252,7 +290,6 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
                 onPointerCancel: _onPointerCancel,
                 behavior: HitTestBehavior.opaque,
                 child: GestureDetector(
-                  onSecondaryTap: _onTwoFingerTap,
                   child: Container(
                     margin: const EdgeInsets.fromLTRB(12, 56, 12, 72),
                     decoration: BoxDecoration(
@@ -285,8 +322,6 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
               right: 0,
               child: _BottomToolbar(
                 showKeyboard: _showKeyboard,
-                onLeftClick: () => _click('LEFT'),
-                onRightClick: () => _click('RIGHT'),
                 onKeyboardToggle: () =>
                     setState(() => _showKeyboard = !_showKeyboard),
                 onGyroToggle: _openGyroMode,
@@ -326,7 +361,9 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   void _disconnect() {
     widget.tcpService.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    Navigator.of(context).pop();
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const ConnectScreen()));
   }
 
   @override
@@ -478,16 +515,12 @@ class _SensitivitySheetState extends State<_SensitivitySheet> {
 class _BottomToolbar extends StatelessWidget {
   const _BottomToolbar({
     required this.showKeyboard,
-    required this.onLeftClick,
-    required this.onRightClick,
     required this.onKeyboardToggle,
     required this.onGyroToggle,
     required this.onDisconnect,
   });
 
   final bool showKeyboard;
-  final VoidCallback onLeftClick;
-  final VoidCallback onRightClick;
   final VoidCallback onKeyboardToggle;
   final VoidCallback onGyroToggle;
   final VoidCallback onDisconnect;
@@ -502,23 +535,13 @@ class _BottomToolbar extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           _ToolbarBtn(
-            icon: Icons.mouse,
-            tooltip: 'Left Click',
-            onTap: onLeftClick,
-          ),
-          _ToolbarBtn(
-            icon: Icons.ads_click,
-            tooltip: 'Right Click',
-            onTap: onRightClick,
-          ),
-          _ToolbarBtn(
             icon: Icons.keyboard,
             tooltip: 'Keyboard',
             onTap: onKeyboardToggle,
             active: showKeyboard,
           ),
           _ToolbarBtn(
-            icon: Icons.screen_rotation,
+            icon: Icons.threed_rotation,
             tooltip: 'Gyro Mode',
             onTap: onGyroToggle,
           ),

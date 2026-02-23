@@ -90,7 +90,16 @@ class _ConnectScreenState extends State<ConnectScreen>
         );
   }
 
-  // ── Connect ──────────────────────────────────────────────────────────────────
+  // ── Connect ───────────────────────────────────────────────────────────────────
+
+  Future<void> _connectToDiscovered(String ip) async {
+    _udpService.stop();
+    setState(() {
+      _ipController.text = ip;
+      _scanning = false;
+    });
+    await _connect();
+  }
 
   Future<void> _connect() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
@@ -162,8 +171,8 @@ class _ConnectScreenState extends State<ConnectScreen>
                   // Scan status row
                   _ScanRow(
                     scanning: _scanning,
+                    found: _discoveredIPs.isNotEmpty,
                     pulseAnim: _pulseAnim,
-                    onRescan: _startScan,
                   ),
                   const SizedBox(height: 12),
 
@@ -193,8 +202,9 @@ class _ConnectScreenState extends State<ConnectScreen>
                       ),
                     ),
                     validator: (v) {
-                      if (v == null || v.trim().isEmpty)
+                      if (v == null || v.trim().isEmpty) {
                         return 'Enter an IP address';
+                      }
                       return null;
                     },
                   ),
@@ -217,8 +227,9 @@ class _ConnectScreenState extends State<ConnectScreen>
                     ),
                     validator: (v) {
                       final p = int.tryParse(v ?? '');
-                      if (p == null || p < 1 || p > 65535)
-                        return 'Enter a valid port (1–65535)';
+                      if (p == null || p < 1 || p > 65535) {
+                        return 'Enter a valid port (1\u201365535)';
+                      }
                       return null;
                     },
                   ),
@@ -269,7 +280,7 @@ class _ConnectScreenState extends State<ConnectScreen>
       backgroundColor: AppTheme.card,
       side: const BorderSide(color: Colors.blue, width: 0.8),
       padding: const EdgeInsets.symmetric(horizontal: 4),
-      onPressed: () => setState(() => _ipController.text = ip),
+      onPressed: () => _connectToDiscovered(ip),
     );
   }
 
@@ -288,49 +299,39 @@ class _ConnectScreenState extends State<ConnectScreen>
 class _ScanRow extends StatelessWidget {
   const _ScanRow({
     required this.scanning,
+    required this.found,
     required this.pulseAnim,
-    required this.onRescan,
   });
 
   final bool scanning;
+  final bool found;
   final Animation<double> pulseAnim;
-  final VoidCallback onRescan;
 
   @override
   Widget build(BuildContext context) {
+    final label = scanning
+        ? 'Looking for servers…'
+        : found
+        ? 'Server found — tap to connect'
+        : 'Searching…';
     return Row(
       children: [
-        if (scanning)
-          AnimatedBuilder(
-            animation: pulseAnim,
-            builder: (_, _) => Opacity(
-              opacity: pulseAnim.value,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(
-                  color: Colors.blue,
-                  shape: BoxShape.circle,
-                ),
+        AnimatedBuilder(
+          animation: pulseAnim,
+          builder: (_, _) => Opacity(
+            opacity: scanning ? pulseAnim.value : (found ? 1.0 : 0.4),
+            child: Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: found && !scanning ? Colors.green : Colors.blue,
+                shape: BoxShape.circle,
               ),
             ),
-          )
-        else
-          const SizedBox(width: 8, height: 8),
-        const SizedBox(width: 8),
-        Text(
-          scanning ? 'Scanning for servers…' : 'Scan complete',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        const Spacer(),
-        if (!scanning)
-          GestureDetector(
-            onTap: onRescan,
-            child: const Text(
-              'Rescan',
-              style: TextStyle(color: Colors.blue, fontSize: 12),
-            ),
           ),
+        ),
+        const SizedBox(width: 8),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
       ],
     );
   }

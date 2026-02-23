@@ -37,11 +37,14 @@ class GyroService {
     if (now.difference(_lastEmit) < _throttle) return;
     _lastEmit = now;
 
-    // Gyro axes:
-    //   event.y → phone tilting left/right  → cursor X
-    //   event.x → phone tilting forward/back → cursor Y (inverted)
+    // Gyro axes (per spec):
+    //   event.y positive → cursor LEFT  (dx negative)
+    //   event.y negative → cursor RIGHT (dx positive)
+    //   event.x positive → cursor UP    (dy negative)
+    //   event.x negative → cursor DOWN  (dy positive)
+    //   event.z → discarded
     final scale = _baseScale * sensitivity;
-    final dx = (event.y * scale).round();
+    final dx = (-event.y * scale).round();
     final dy = (-event.x * scale).round();
 
     if (dx != 0 || dy != 0) {

@@ -40,11 +40,17 @@ class UdpDiscoveryService {
       if (event == RawSocketEvent.read) {
         final dg = udp.receive();
         if (dg != null) {
-          // The beacon payload is the server IP as a UTF-8 string.
-          final ip = String.fromCharCodes(dg.data).trim();
-          // Also capture sender address as fallback.
-          final senderIp = dg.address.address;
-          final resolved = ip.isNotEmpty ? ip : senderIp;
+          // Beacon format: "REMOTE_TOUCHPAD:192.168.1.42:5000"
+          final raw = String.fromCharCodes(dg.data).trim();
+          String resolved;
+          final parts = raw.split(':');
+          if (parts.length >= 3 && parts[0] == 'REMOTE_TOUCHPAD') {
+            resolved = parts[1]; // extract IP from beacon
+          } else if (raw.isNotEmpty && !raw.contains('REMOTE_TOUCHPAD')) {
+            resolved = raw; // legacy: raw IP string
+          } else {
+            resolved = dg.address.address; // fallback to sender address
+          }
           if (resolved.isNotEmpty && seen.add(resolved)) {
             yield resolved;
           }

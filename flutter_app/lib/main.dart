@@ -7,10 +7,12 @@ import 'theme.dart';
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Force portrait orientation only
+  // Allow portrait and landscape
   SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
   ]);
 
   // Default system UI style

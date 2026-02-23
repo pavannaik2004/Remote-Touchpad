@@ -9,9 +9,10 @@ Protocol format
 ---------------
 Each message is a single UTF-8 line terminated with '\\n'.
 
-  MOVE:<dx>:<dy>      – relative cursor move  (integers)
+  MOVE:<dx>:<dy>      – relative cursor move  (floats, sub-pixel precision)
   CLICK:<LEFT|RIGHT>  – mouse click
-  SCROLL:<value>      – scroll amount         (integer, positive = up)
+  SCROLL:<value>      – scroll delta           (float, positive = up, cancels fling)
+  SCROLL_FLING:<vel>  – start scroll inertia   (float per-tick velocity, positive = up)
   KEY:<text>          – type text
   ALT_TAB             – Alt+Tab
   WIN_D               – Win+D
@@ -50,6 +51,7 @@ class CommandParser:
             "MOVE":        self._handle_move,
             "CLICK":       self._handle_click,
             "SCROLL":      self._handle_scroll,
+            "SCROLL_FLING": self._handle_scroll_fling,
             "KEY":         self._handle_key,
             "ALT_TAB":     lambda _: ex.alt_tab(),
             "WIN_D":       lambda _: ex.win_d(),
@@ -94,8 +96,8 @@ class CommandParser:
     def _handle_move(self, args: list[str]) -> None:
         if len(args) < 2:
             raise ValueError("MOVE requires <dx> and <dy>")
-        dx = int(args[0])
-        dy = int(args[1])
+        dx = float(args[0])
+        dy = float(args[1])
         self._executor.move(dx, dy)
 
     def _handle_click(self, args: list[str]) -> None:
@@ -106,7 +108,12 @@ class CommandParser:
     def _handle_scroll(self, args: list[str]) -> None:
         if not args:
             raise ValueError("SCROLL requires <value>")
-        self._executor.scroll(int(args[0]))
+        self._executor.scroll(float(args[0]))
+
+    def _handle_scroll_fling(self, args: list[str]) -> None:
+        if not args:
+            raise ValueError("SCROLL_FLING requires <velocity>")
+        self._executor.scroll_fling(float(args[0]))
 
     def _handle_key(self, args: list[str]) -> None:
         if not args:
