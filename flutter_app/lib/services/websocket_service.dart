@@ -29,6 +29,11 @@ class WebSocketService {
   String? _host;
   int? _port;
 
+  // Incremented every time a new authoritative connect is initiated.
+  // Stale reconnect timers and orphaned socket callbacks check this and
+  // bail out if they no longer match, preventing cascading duplicates.
+  int _generation = 0;
+
   // How long to wait before a reconnect attempt after a drop
   static const _reconnectDelay = Duration(seconds: 2);
 
@@ -54,16 +59,27 @@ class WebSocketService {
     _host = host;
     _port = port;
     _running = true;
-    await _doConnect();
+    await _doConnect(++_generation);
   }
 
-  Future<void> _doConnect() async {
+  Future<void> _doConnect(int generation) async {
+    // Close any socket that might still be open from a previous attempt.
+    _closeSocket();
+
     final uri = 'ws://$_host:$_port';
     try {
-      _socket = await WebSocket.connect(uri).timeout(
+      final sock = await WebSocket.connect(uri).timeout(
         const Duration(seconds: 6),
         onTimeout: () => throw TimeoutException('WebSocket connect timed out'),
       );
+
+      // If superseded by a newer connect call, discard this socket immediately.
+      if (generation != _generation || !_running) {
+        sock.close();
+        return;
+      }
+
+      _socket = sock;
       _socket!.pingInterval = const Duration(seconds: 20);
 
       _stateController.add(true);
@@ -73,13 +89,14 @@ class WebSocketService {
       // are silently ignored.
       _socket!.listen(
         (_) {}, // ignore server → client frames (server sends nothing)
-        onError: (_) => _onDisconnected(),
-        onDone: _onDisconnected,
+        onError: (_) => _onDisconnected(generation),
+        onDone: () => _onDisconnected(generation),
         cancelOnError: false,
       );
     } catch (_) {
+      if (generation != _generation) return; // stale — ignore
       _stateController.add(false);
-      if (_running) _scheduleReconnect();
+      if (_running) _scheduleReconnect(generation);
       rethrow; // surface to caller only on *first* connect attempt
     }
   }
@@ -103,6 +120,7 @@ class WebSocketService {
 
   void disconnect() {
     _running = false;
+    _generation++; // invalidate any pending reconnect timers
     _closeSocket();
     _stateController.add(false);
   }
@@ -114,18 +132,21 @@ class WebSocketService {
     _socket = null;
   }
 
-  void _onDisconnected() {
+  void _onDisconnected([int? generation]) {
+    // Ignore callbacks from sockets that have already been superseded.
+    if (generation != null && generation != _generation) return;
     _closeSocket();
     if (!_running) return;
     _stateController.add(false);
-    _scheduleReconnect();
+    _scheduleReconnect(_generation);
   }
 
-  void _scheduleReconnect() {
+  void _scheduleReconnect([int? generation]) {
     if (!_running) return;
+    final gen = generation ?? _generation;
     Future.delayed(_reconnectDelay, () {
-      if (_running) {
-        _doConnect().catchError((_) {}); // errors are handled inside _doConnect
+      if (_running && gen == _generation) {
+        _doConnect(gen).catchError((_) {}); // errors are handled inside _doConnect
       }
     });
   }
