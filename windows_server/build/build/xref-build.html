@@ -3013,7 +3013,7 @@ imported by:
  &#8226;   <a href="#pytweening">pytweening</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#setuptools">setuptools</a>
  &#8226;   <a href="#setuptools._core_metadata">setuptools._core_metadata</a>
  &#8226;   <a href="#setuptools._distutils.compat">setuptools._distutils.compat</a>
@@ -4365,6 +4365,7 @@ imported by:
  &#8226;   <a href="#asyncio.unix_events">asyncio.unix_events</a>
  &#8226;   <a href="#asyncio.windows_events">asyncio.windows_events</a>
  &#8226;   <a href="#asyncio.windows_utils">asyncio.windows_utils</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#unittest.async_case">unittest.async_case</a>
  &#8226;   <a href="#unittest.mock">unittest.mock</a>
 
@@ -6380,7 +6381,7 @@ imported by:
     <a href="#gui.app">gui.app</a>
  &#8226;   <a href="#server.action_executor">server.action_executor</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#utils.logger">utils.logger</a>
 
   </div>
@@ -10717,7 +10718,7 @@ imports:
  &#8226;   <a href="#server.action_executor">server.action_executor</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#socket">socket</a>
  &#8226;   <a href="#sys">sys</a>
  &#8226;   <a href="#threading">threading</a>
@@ -11028,7 +11029,6 @@ imports:
  &#8226;   <a href="#importlib">importlib</a>
  &#8226;   <a href="#importlib._bootstrap">importlib._bootstrap</a>
  &#8226;   <a href="#importlib._bootstrap_external">importlib._bootstrap_external</a>
- &#8226;   <a href="#importlib.machinery">importlib.machinery</a>
  &#8226;   <a href="#sys">sys</a>
  &#8226;   <a href="#warnings">warnings</a>
 
@@ -11177,7 +11177,6 @@ imported by:
     <a href="#cffi._imp_emulation">cffi._imp_emulation</a>
  &#8226;   <a href="#cffi.verifier">cffi.verifier</a>
  &#8226;   <a href="#ctypes.util">ctypes.util</a>
- &#8226;   <a href="#importlib">importlib</a>
  &#8226;   <a href="#importlib.abc">importlib.abc</a>
  &#8226;   <a href="#inspect">inspect</a>
  &#8226;   <a href="#packaging.tags">packaging.tags</a>
@@ -11994,6 +11993,7 @@ imported by:
  &#8226;   <a href="#json.encoder">json.encoder</a>
  &#8226;   <a href="#json.scanner">json.scanner</a>
  &#8226;   <a href="#keyboard._keyboard_event">keyboard._keyboard_event</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#setuptools._vendor.importlib_metadata">setuptools._vendor.importlib_metadata</a>
  &#8226;   <a href="#setuptools.config._validate_pyproject.error_reporting">setuptools.config._validate_pyproject.error_reporting</a>
  &#8226;   <a href="#setuptools.msvc">setuptools.msvc</a>
@@ -15980,7 +15980,7 @@ imported by:
     <a href="#server.action_executor">server.action_executor</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
 
   </div>
 
@@ -16050,24 +16050,26 @@ imports:
   <div class="import">
 imported by:
     <a href="#gui.app">gui.app</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
 
   </div>
 
 </div>
 
 <div class="node">
-  <a name="server.connection_manager"></a>
-  <a target="code" href="///D:/projects/Mouse/windows_server/server/connection_manager.py" type="text/plain"><tt>server.connection_manager</tt></a>
+  <a name="server.ws_server"></a>
+  <a target="code" href="///D:/projects/Mouse/windows_server/server/ws_server.py" type="text/plain"><tt>server.ws_server</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
 imports:
     <a href="#__future__">__future__</a>
+ &#8226;   <a href="#asyncio">asyncio</a>
  &#8226;   <a href="#config">config</a>
+ &#8226;   <a href="#json">json</a>
  &#8226;   <a href="#server">server</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
- &#8226;   <a href="#socket">socket</a>
- &#8226;   <a href="#threading">threading</a>
+ &#8226;   <a href="#typing">typing</a>
  &#8226;   <a href="#utils.logger">utils.logger</a>
+ &#8226;   <a href="#websockets">websockets</a>
 
   </div>
   <div class="import">
@@ -19715,7 +19717,6 @@ imported by:
  &#8226;   <a href="#multiprocessing.resource_sharer">multiprocessing.resource_sharer</a>
  &#8226;   <a href="#platform">platform</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
  &#8226;   <a href="#socketserver">socketserver</a>
  &#8226;   <a href="#ssl">ssl</a>
  &#8226;   <a href="#urllib.request">urllib.request</a>
@@ -20563,7 +20564,6 @@ imported by:
  &#8226;   <a href="#queue">queue</a>
  &#8226;   <a href="#server.action_executor">server.action_executor</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
  &#8226;   <a href="#socketserver">socketserver</a>
  &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#sysconfig">sysconfig</a>
@@ -21204,6 +21204,7 @@ imported by:
  &#8226;   <a href="#pyperclip">pyperclip</a>
  &#8226;   <a href="#pytweening">pytweening</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
  &#8226;   <a href="#setuptools">setuptools</a>
  &#8226;   <a href="#setuptools._distutils.fancy_getopt">setuptools._distutils.fancy_getopt</a>
  &#8226;   <a href="#setuptools._distutils.spawn">setuptools._distutils.spawn</a>
@@ -21806,7 +21807,7 @@ imported by:
  &#8226;   <a href="#server.action_executor">server.action_executor</a>
  &#8226;   <a href="#server.broadcast">server.broadcast</a>
  &#8226;   <a href="#server.command_parser">server.command_parser</a>
- &#8226;   <a href="#server.connection_manager">server.connection_manager</a>
+ &#8226;   <a href="#server.ws_server">server.ws_server</a>
 
   </div>
 
@@ -22018,6 +22019,17 @@ imports:
 imported by:
     <a href="#mouseinfo">mouseinfo</a>
  &#8226;   <a href="#pydoc">pydoc</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="websockets"></a>
+  <a target="code" href="" type="text/plain"><tt>websockets</tt></a>
+<span class="moduletype">MissingModule</span>  <div class="import">
+imported by:
+    <a href="#server.ws_server">server.ws_server</a>
 
   </div>
 

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-import '../services/tcp_service.dart';
+import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../widgets/keyboard_panel.dart';
 import 'connect_screen.dart';
@@ -13,11 +13,11 @@ import 'gyro_screen.dart';
 class TouchpadScreen extends StatefulWidget {
   const TouchpadScreen({
     super.key,
-    required this.tcpService,
+    required this.wsService,
     required this.serverIp,
   });
 
-  final TcpService tcpService;
+  final WebSocketService wsService;
   final String serverIp;
 
   @override
@@ -65,7 +65,12 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   double _sensitivity = 1.0;
 
-  // Raw deltas are sent immediately; the server's 60 FPS loop smooths them.
+  // Movement accumulation — flushed to the server by the 120 Hz timer.
+  // Accumulating here rather than sending on every pointer event ensures a
+  // constant-rate packet stream and prevents burst spikes.
+  double _pendingDx = 0.0;
+  double _pendingDy = 0.0;
+  Timer? _moveTimer;
 
   // ── Two-finger tap (right click) tracking ────────────────────────────
 
@@ -75,10 +80,17 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   @override
   void initState() {
     super.initState();
-    _connected = widget.tcpService.isConnected;
-    _connSub = widget.tcpService.connectionState.listen((s) {
+    _connected = widget.wsService.isConnected;
+    _connSub = widget.wsService.connectionState.listen((s) {
       if (mounted) setState(() => _connected = s);
     });
+
+    // Start 120 Hz movement-flush timer. It only sends when there is
+    // accumulated delta, so it is a no-op when the finger is not moving.
+    _moveTimer = Timer.periodic(
+      const Duration(microseconds: 8334), // ~120 Hz
+      (_) => _flushMove(),
+    );
 
     // Keep screen on while touchpad is active
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -87,26 +99,46 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   // ── Command helpers ──────────────────────────────────────────────────────────
 
-  void _send(String cmd) => widget.tcpService.send(cmd);
+  /// Send an arbitrary JSON packet to the server.
+  void _sendJson(Map<String, dynamic> packet) =>
+      widget.wsService.sendJson(packet);
 
-  /// Send a relative move with sub-pixel precision; the server accumulates
-  /// and dispatches at 60 FPS for smooth OS-level cursor movement.
-  void _move(double dx, double dy) =>
-      _send('MOVE:${dx.toStringAsFixed(2)}:${dy.toStringAsFixed(2)}');
-  void _click(String btn) {
-    HapticFeedback.lightImpact();
-    _send('CLICK:$btn');
+  /// Flush accumulated movement delta as a single JSON packet (~120 Hz).
+  /// Only sends when there is meaningful pending movement.
+  void _flushMove() {
+    if (_pendingDx.abs() > 0.05 || _pendingDy.abs() > 0.05) {
+      widget.wsService.sendJson({
+        'type': 'move',
+        'dx': double.parse(_pendingDx.toStringAsFixed(2)),
+        'dy': double.parse(_pendingDy.toStringAsFixed(2)),
+      });
+      _pendingDx = 0.0;
+      _pendingDy = 0.0;
+    }
   }
 
-  void _scroll(double value) => _send('SCROLL:${value.toStringAsFixed(3)}');
+  /// Accumulate relative movement; the 120 Hz timer sends it to the server.
+  void _move(double dx, double dy) {
+    _pendingDx += dx;
+    _pendingDy += dy;
+  }
+
+  void _click(String btn) {
+    HapticFeedback.lightImpact();
+    _sendJson({'type': 'click', 'button': btn.toLowerCase()});
+  }
+
+  void _scroll(double value) =>
+      _sendJson({'type': 'scroll', 'value': value});
+
   void _scrollFling(double velocity) =>
-      _send('SCROLL_FLING:${velocity.toStringAsFixed(3)}');
+      _sendJson({'type': 'scroll_fling', 'velocity': velocity});
 
   // ── Pointer event handlers ───────────────────────────────────────────────────
 
   void _onPointerDown(PointerDownEvent e) {
     // Cancel any server-side scroll fling on new touch
-    _send('SCROLL_FLING:0.000');
+    _sendJson({'type': 'scroll_fling', 'velocity': 0.0});
     _pointers[e.pointer] = e.localPosition;
     _prevPositions[e.pointer] = e.localPosition;
 
@@ -120,7 +152,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
         if (_fingerCount == 1 && !_dragging) {
           _dragging = true;
           HapticFeedback.mediumImpact();
-          _send('DRAG_START');
+          _sendJson({'type': 'drag', 'state': 'start'});
         }
       });
     } else if (_fingerCount == 2) {
@@ -194,18 +226,18 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
         if (count == 3) {
           if (delta > 0) {
             HapticFeedback.lightImpact();
-            _send('ALT_TAB');
+            _sendJson({'type': 'action', 'name': 'alt_tab'});
           } else {
             HapticFeedback.lightImpact();
-            _send('WIN_D');
+            _sendJson({'type': 'action', 'name': 'win_d'});
           }
         } else if (count >= 4) {
           if (delta > 0) {
             HapticFeedback.lightImpact();
-            _send('VOLUME_UP');
+            _sendJson({'type': 'action', 'name': 'volume_up'});
           } else {
             HapticFeedback.lightImpact();
-            _send('VOLUME_DOWN');
+            _sendJson({'type': 'action', 'name': 'volume_down'});
           }
         }
       }
@@ -225,7 +257,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
       if (_dragging) {
         _dragging = false;
-        _send('DRAG_END');
+        _sendJson({'type': 'drag', 'state': 'end'});
         _twoFingerWasActive = false;
         return;
       }
@@ -270,7 +302,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _longPressTimer?.cancel();
     if (_dragging) {
       _dragging = false;
-      _send('DRAG_END');
+      _sendJson({'type': 'drag', 'state': 'end'});
     }
   }
 
@@ -362,9 +394,10 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
                 KeyboardPanel(
                   visible: _showKeyboard,
                   onClose: () => setState(() => _showKeyboard = false),
-                  onSendKey: (text) => _send('KEY:$text'),
-                  onEnter: () => _send('ENTER'),
-                  onBackspace: () => _send('BACKSPACE'),
+                  onSendKey: (text) => _sendJson({'type': 'key', 'text': text}),
+                  onEnter: () => _sendJson({'type': 'action', 'name': 'enter'}),
+                  onBackspace: () =>
+                      _sendJson({'type': 'action', 'name': 'backspace'}),
                 ),
               ],
             );
@@ -377,13 +410,13 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   void _openGyroMode() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => GyroScreen(tcpService: widget.tcpService),
+        builder: (_) => GyroScreen(wsService: widget.wsService),
       ),
     );
   }
 
   void _disconnect() {
-    widget.tcpService.disconnect();
+    widget.wsService.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     Navigator.of(
       context,
@@ -394,8 +427,9 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   void dispose() {
     WakelockPlus.disable();
     _longPressTimer?.cancel();
+    _moveTimer?.cancel();
     _connSub?.cancel();
-    if (_dragging) _send('DRAG_END');
+    if (_dragging) _sendJson({'type': 'drag', 'state': 'end'});
     super.dispose();
   }
 }

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../services/tcp_service.dart';
+import '../services/websocket_service.dart';
 import '../services/udp_discovery_service.dart';
 import '../theme.dart';
 import 'touchpad_screen.dart';
@@ -26,7 +26,7 @@ class _ConnectScreenState extends State<ConnectScreen>
   final _portController = TextEditingController(text: '$_defaultPort');
   final _formKey = GlobalKey<FormState>();
 
-  final _tcpService = TcpService();
+  final _wsService = WebSocketService();
   final _udpService = UdpDiscoveryService();
 
   final List<String> _discoveredIPs = [];
@@ -110,7 +110,7 @@ class _ConnectScreenState extends State<ConnectScreen>
     });
 
     try {
-      await _tcpService.connect(ip, port);
+      await _wsService.connect(ip, port);
       await _savePrefs(ip, port);
       HapticFeedback.mediumImpact();
       if (mounted) {
@@ -118,7 +118,7 @@ class _ConnectScreenState extends State<ConnectScreen>
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(
             builder: (_) =>
-                TouchpadScreen(tcpService: _tcpService, serverIp: ip),
+                TouchpadScreen(wsService: _wsService, serverIp: ip),
           ),
         );
       }

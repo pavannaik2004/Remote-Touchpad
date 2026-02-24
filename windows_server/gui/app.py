@@ -18,7 +18,7 @@ from gui.log_handler import TkLogHandler
 from server.action_executor import ActionExecutor
 from server.broadcast import BroadcastService
 from server.command_parser import CommandParser
-from server.connection_manager import ConnectionManager
+from server.ws_server import WebSocketServerThread
 from utils.logger import get_logger
 
 # ── Settings file ─────────────────────────────────────────────────────────────
@@ -255,9 +255,9 @@ class RemoteTouchpadApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self._settings   = _load_settings()
-        self._manager:   Optional[ConnectionManager] = None
-        self._executor:  Optional[ActionExecutor]    = None
-        self._broadcast: Optional[BroadcastService]  = None
+        self._manager:   Optional[WebSocketServerThread] = None
+        self._executor:  Optional[ActionExecutor]        = None
+        self._broadcast: Optional[BroadcastService]      = None
         self._running    = False
         self._local_ip   = _get_local_ip()
 
@@ -619,7 +619,7 @@ class RemoteTouchpadApp(tk.Tk):
             self._executor = ActionExecutor()
             self._executor.sensitivity = round(self._sens_var.get(), 2)
             parser = CommandParser(self._executor)
-            self._manager = ConnectionManager(parser, host=config.HOST, port=port)
+            self._manager = WebSocketServerThread(parser, host=config.HOST, port=port)
             self._broadcast = BroadcastService(server_ip=self._local_ip, server_port=port)
         except Exception as exc:
             import traceback as _tb

@@ -1,35 +1,29 @@
 # ─────────────────────────────────────────────
-# server/command_parser.py  –  Protocol decoder
+# server/command_parser.py  –  JSON protocol dispatcher
 # ─────────────────────────────────────────────
 """
-CommandParser parses the plain-text command protocol and
-dispatches each command to the appropriate ActionExecutor method.
+CommandParser accepts pre-parsed JSON dicts (from ws_server.py)
+and dispatches each packet to the correct ActionExecutor method.
 
-Protocol format
----------------
-Each message is a single UTF-8 line terminated with '\\n'.
-
-  MOVE:<dx>:<dy>      – relative cursor move  (floats, sub-pixel precision)
-  CLICK:<LEFT|RIGHT>  – mouse click
-  SCROLL:<value>      – scroll delta           (float, positive = up, cancels fling)
-  SCROLL_FLING:<vel>  – start scroll inertia   (float per-tick velocity, positive = up)
-  KEY:<text>          – type text
-  ALT_TAB             – Alt+Tab
-  WIN_D               – Win+D
-  ENTER               – Enter key
-  BACKSPACE           – Backspace key
-  VOLUME_UP           – volume +
-  VOLUME_DOWN         – volume -
-  MUTE                – toggle mute
-  DRAG_START          – hold left mouse button
-  DRAG_END            – release left mouse button
+Supported packet types
+----------------------
+  {"type":"move",         "dx":<float>,  "dy":<float>}
+  {"type":"click",        "button":"left"|"right"|"double"}
+  {"type":"scroll",       "value":<float>}
+  {"type":"scroll_fling", "velocity":<float>}
+  {"type":"key",          "text":<str>}
+  {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
+                                   "volume_up"|"volume_down"|"mute"}
+  {"type":"drag",         "state":"start"|"end"}
 
 Design notes
 ------------
-* Unknown commands log a warning but do NOT raise.
+* parse_and_execute() is pure Python - no I/O, no blocking.
+* Unknown packet types log a warning but do NOT raise.
 * Malformed arguments log an error but do NOT raise.
-* All string parsing is performed here; ActionExecutor only
-  receives correctly typed Python values.
+* All type coercion happens here; ActionExecutor receives typed values.
+* Method is called directly from the asyncio event loop; it must never
+  block for meaningful time.
 """
 
 from __future__ import annotations
@@ -45,77 +39,97 @@ class CommandParser:
         self._executor = executor
         self._log = get_logger(self.__class__.__name__)
 
-        # Dispatch table: command_name → handler(parts: list[str])
         ex = self._executor
-        self._handlers: dict[str, Callable[[list[str]], None]] = {
-            "MOVE":        self._handle_move,
-            "CLICK":       self._handle_click,
-            "SCROLL":      self._handle_scroll,
-            "SCROLL_FLING": self._handle_scroll_fling,
-            "KEY":         self._handle_key,
-            "ALT_TAB":     lambda _: ex.alt_tab(),
-            "WIN_D":       lambda _: ex.win_d(),
-            "ENTER":       lambda _: ex.enter(),
-            "BACKSPACE":   lambda _: ex.backspace(),
-            "VOLUME_UP":   lambda _: ex.volume_up(),
-            "VOLUME_DOWN": lambda _: ex.volume_down(),
-            "MUTE":        lambda _: ex.mute(),
-            "DRAG_START":  lambda _: ex.drag_start(),
-            "DRAG_END":    lambda _: ex.drag_end(),
+
+        # Primary dispatch: packet["type"] -> handler(packet)
+        self._handlers: dict[str, Callable[[dict], None]] = {
+            "move":         self._handle_move,
+            "click":        self._handle_click,
+            "scroll":       self._handle_scroll,
+            "scroll_fling": self._handle_scroll_fling,
+            "key":          self._handle_key,
+            "action":       self._handle_action,
+            "drag":         self._handle_drag,
         }
 
-        self._log.info("CommandParser ready. Registered %d commands.", len(self._handlers))
+        # Named system actions dispatched through {"type":"action","name":"..."}
+        self._actions: dict[str, Callable[[], None]] = {
+            "alt_tab":     ex.alt_tab,
+            "win_d":       ex.win_d,
+            "enter":       ex.enter,
+            "backspace":   ex.backspace,
+            "volume_up":   ex.volume_up,
+            "volume_down": ex.volume_down,
+            "mute":        ex.mute,
+        }
 
-    # ── Public API ───────────────────────────────────────────────────────────
+        self._log.info(
+            "CommandParser ready. %d packet types, %d named actions.",
+            len(self._handlers),
+            len(self._actions),
+        )
 
-    def parse_and_execute(self, raw: str) -> None:
-        """Parse a single raw command string and execute it."""
-        raw = raw.strip()
-        if not raw:
+    # -- Public API ------------------------------------------------------------
+
+    def parse_and_execute(self, packet: dict) -> None:
+        """
+        Dispatch a single pre-parsed JSON dict to the appropriate
+        ActionExecutor method.  Never raises; all errors are logged.
+        """
+        ptype = str(packet.get("type", "")).lower()
+        if not ptype:
+            self._log.warning("Packet missing 'type': %r", packet)
+            return
+
+        handler = self._handlers.get(ptype)
+        if handler is None:
+            self._log.warning("Unknown packet type: %r", ptype)
             return
 
         try:
-            # Split at most once per extra segment (KEY text may contain ':')
-            parts = raw.split(":", 2)
-            cmd = parts[0].upper()
-
-            handler = self._handlers.get(cmd)
-            if handler is None:
-                self._log.warning("Unknown command: %r", cmd)
-                return
-
-            handler(parts[1:])
-
-        except (ValueError, IndexError) as exc:
-            self._log.error("Argument error for %r: %s", raw, exc)
+            handler(packet)
+        except (KeyError, ValueError, TypeError) as exc:
+            self._log.error("Argument error for %r: %s", packet, exc)
         except Exception as exc:
-            self._log.error("Unexpected parse error for %r: %s", raw, exc)
+            self._log.error("Unexpected parse error for %r: %s", packet, exc)
 
-    # ── Private handlers ──────────────────────────────────────────────────────
+    # -- Private handlers ------------------------------------------------------
 
-    def _handle_move(self, args: list[str]) -> None:
-        if len(args) < 2:
-            raise ValueError("MOVE requires <dx> and <dy>")
-        dx = float(args[0])
-        dy = float(args[1])
-        self._executor.move(dx, dy)
+    def _handle_move(self, p: dict) -> None:
+        """{"type":"move","dx":<float>,"dy":<float>}"""
+        self._executor.move(float(p["dx"]), float(p["dy"]))
 
-    def _handle_click(self, args: list[str]) -> None:
-        if not args:
-            raise ValueError("CLICK requires <LEFT|RIGHT>")
-        self._executor.click(args[0])
+    def _handle_click(self, p: dict) -> None:
+        """{"type":"click","button":"left"|"right"|"double"}"""
+        self._executor.click(str(p["button"]))
 
-    def _handle_scroll(self, args: list[str]) -> None:
-        if not args:
-            raise ValueError("SCROLL requires <value>")
-        self._executor.scroll(float(args[0]))
+    def _handle_scroll(self, p: dict) -> None:
+        """{"type":"scroll","value":<float>}  positive = scroll up"""
+        self._executor.scroll(float(p["value"]))
 
-    def _handle_scroll_fling(self, args: list[str]) -> None:
-        if not args:
-            raise ValueError("SCROLL_FLING requires <velocity>")
-        self._executor.scroll_fling(float(args[0]))
+    def _handle_scroll_fling(self, p: dict) -> None:
+        """{"type":"scroll_fling","velocity":<float>}  0.0 cancels fling"""
+        self._executor.scroll_fling(float(p["velocity"]))
 
-    def _handle_key(self, args: list[str]) -> None:
-        if not args:
-            raise ValueError("KEY requires <text>")
-        self._executor.key(args[0])
+    def _handle_key(self, p: dict) -> None:
+        """{"type":"key","text":<str>}"""
+        self._executor.key(str(p["text"]))
+
+    def _handle_action(self, p: dict) -> None:
+        """{"type":"action","name":"alt_tab"|"win_d"|"enter"|...}"""
+        name = str(p.get("name", "")).lower()
+        fn = self._actions.get(name)
+        if fn is not None:
+            fn()
+        else:
+            self._log.warning("Unknown action name: %r", name)
+
+    def _handle_drag(self, p: dict) -> None:
+        """{"type":"drag","state":"start"|"end"}"""
+        state = str(p.get("state", "")).lower()
+        if state == "start":
+            self._executor.drag_start()
+        elif state == "end":
+            self._executor.drag_end()
+        else:
+            self._log.warning("Unknown drag state: %r", state)
