@@ -63,7 +63,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
   // ── Settings bottom sheet ────────────────────────────────────────────────────
 
-  double _sensitivity = 1.0;
+  double _sensitivity = 1.5;
 
   // Movement accumulation — flushed to the server by the 120 Hz timer.
   // Accumulating here rather than sending on every pointer event ensures a
@@ -71,6 +71,16 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   double _pendingDx = 0.0;
   double _pendingDy = 0.0;
   Timer? _moveTimer;
+
+  // ── Double-tap-drag ────────────────────────────────────────────────────────
+  // macOS-trackpad-style: quick tap then tap-and-hold within the window → drag.
+
+  /// Time the last valid single-finger tap lifted (used to detect double-tap-drag).
+  DateTime? _lastTapLiftTime;
+  static const int _doubleTapDragMs = 300;
+
+  /// True when the current drag was initiated by double-tap (not long-press).
+  bool _doubleTapDragging = false;
 
   // ── Two-finger tap (right click) tracking ────────────────────────────
 
@@ -128,8 +138,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _sendJson({'type': 'click', 'button': btn.toLowerCase()});
   }
 
-  void _scroll(double value) =>
-      _sendJson({'type': 'scroll', 'value': value});
+  void _scroll(double value) => _sendJson({'type': 'scroll', 'value': value});
 
   void _scrollFling(double velocity) =>
       _sendJson({'type': 'scroll_fling', 'velocity': velocity});
@@ -143,18 +152,33 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _prevPositions[e.pointer] = e.localPosition;
 
     if (_fingerCount == 1) {
-      // Start tap/long-press detection on first finger
       _tapDownTime = DateTime.now();
       _tapDownPos = e.localPosition;
-      _dragging = false;
 
-      _longPressTimer = Timer(const Duration(milliseconds: _longPressMs), () {
-        if (_fingerCount == 1 && !_dragging) {
-          _dragging = true;
-          HapticFeedback.mediumImpact();
-          _sendJson({'type': 'drag', 'state': 'start'});
-        }
-      });
+      // ── Double-tap-drag detection ─────────────────────────────────────────
+      // If a quick tap just finished within the detection window, begin drag
+      // immediately instead of waiting for a long-press.
+      if (_lastTapLiftTime != null &&
+          _tapDownTime!.difference(_lastTapLiftTime!).inMilliseconds <
+              _doubleTapDragMs) {
+        _dragging = true;
+        _doubleTapDragging = true;
+        _lastTapLiftTime = null;
+        HapticFeedback.mediumImpact();
+        _sendJson({'type': 'drag', 'state': 'start'});
+        // No long-press timer needed – drag is already active
+      } else {
+        _dragging = false;
+        _doubleTapDragging = false;
+        _lastTapLiftTime = null;
+        _longPressTimer = Timer(const Duration(milliseconds: _longPressMs), () {
+          if (_fingerCount == 1 && !_dragging) {
+            _dragging = true;
+            HapticFeedback.mediumImpact();
+            _sendJson({'type': 'drag', 'state': 'start'});
+          }
+        });
+      }
     } else if (_fingerCount == 2) {
       _longPressTimer?.cancel();
       _twoFingerDownTime = DateTime.now();
@@ -257,6 +281,8 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
       if (_dragging) {
         _dragging = false;
+        _doubleTapDragging = false;
+        _lastTapLiftTime = null; // drag end is not a tap for double-tap-drag
         _sendJson({'type': 'drag', 'state': 'end'});
         _twoFingerWasActive = false;
         return;
@@ -283,6 +309,8 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
       if (_tapDownTime != null) {
         final elapsed = DateTime.now().difference(_tapDownTime!).inMilliseconds;
         if (elapsed < _tapMaxMs && _tapDownPos != null) {
+          // Record lift time so the next pointer-down can detect double-tap-drag
+          _lastTapLiftTime = DateTime.now();
           _click('LEFT');
         }
       }
@@ -302,6 +330,8 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _longPressTimer?.cancel();
     if (_dragging) {
       _dragging = false;
+      _doubleTapDragging = false;
+      _lastTapLiftTime = null;
       _sendJson({'type': 'drag', 'state': 'end'});
     }
   }
@@ -430,6 +460,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _moveTimer?.cancel();
     _connSub?.cancel();
     if (_dragging) _sendJson({'type': 'drag', 'state': 'end'});
+    _lastTapLiftTime = null;
     super.dispose();
   }
 }
