@@ -70,11 +70,11 @@ class ActionExecutor:
         )
         self._move_thread.start()
 
-        self._log.info("ActionExecutor ready (60 FPS move loop active).")
+        self._log.info("ActionExecutor ready (120 FPS move loop active.)")
 
     def _movement_loop(self) -> None:
-        """Drain accumulated move/scroll deltas at ~60 FPS with sub-unit precision."""
-        interval = 1.0 / 60
+        """Drain accumulated move/scroll deltas at ~120 FPS with sub-unit precision."""
+        interval = 1.0 / 120
         accum_x: float = 0.0
         accum_y: float = 0.0
         accum_scroll: float = 0.0

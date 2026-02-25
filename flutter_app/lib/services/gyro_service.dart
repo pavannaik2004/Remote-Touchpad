@@ -11,7 +11,7 @@ class GyroService {
       8.0; // pixels per rad/s per frame at sensitivity=1
   static const Duration _throttle = Duration(milliseconds: 16); // ~60 Hz
 
-  double sensitivity = 1.0;
+  double sensitivity = 1.5;
 
   /// Set to true when the device is held in landscape so the axes are remapped.
   bool isLandscape = false;

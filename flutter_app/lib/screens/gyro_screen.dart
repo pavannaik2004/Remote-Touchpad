@@ -5,15 +5,15 @@ import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../services/gyro_service.dart';
-import '../services/tcp_service.dart';
+import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../widgets/keyboard_panel.dart';
 import 'connect_screen.dart';
 
 class GyroScreen extends StatefulWidget {
-  const GyroScreen({super.key, required this.tcpService});
+  const GyroScreen({super.key, required this.wsService});
 
-  final TcpService tcpService;
+  final WebSocketService wsService;
 
   @override
   State<GyroScreen> createState() => _GyroScreenState();
@@ -30,22 +30,26 @@ class _GyroScreenState extends State<GyroScreen> {
   @override
   void initState() {
     super.initState();
-    _connected = widget.tcpService.isConnected;
-    _connSub = widget.tcpService.connectionState.listen((s) {
+    _connected = widget.wsService.isConnected;
+    _connSub = widget.wsService.connectionState.listen((s) {
       if (mounted) setState(() => _connected = s);
     });
     _gyro.start();
     _gyroSub = _gyro.deltas.listen((delta) {
       final (dx, dy) = delta;
-      widget.tcpService.send('MOVE:$dx:$dy');
+      widget.wsService.sendJson({
+        'type': 'move',
+        'dx': dx.toDouble(),
+        'dy': dy.toDouble(),
+      });
     });
     WakelockPlus.enable();
   }
 
-  void _send(String cmd) => widget.tcpService.send(cmd);
+  void _sendJson(Map<String, dynamic> p) => widget.wsService.sendJson(p);
 
   void _disconnect() {
-    widget.tcpService.disconnect();
+    widget.wsService.disconnect();
     Navigator.of(
       context,
     ).pushReplacement(MaterialPageRoute(builder: (_) => const ConnectScreen()));
@@ -67,7 +71,7 @@ class _GyroScreenState extends State<GyroScreen> {
 
   void _click(String btn) {
     HapticFeedback.lightImpact();
-    _send('CLICK:$btn');
+    _sendJson({'type': 'click', 'button': btn.toLowerCase()});
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────────
@@ -109,9 +113,10 @@ class _GyroScreenState extends State<GyroScreen> {
             KeyboardPanel(
               visible: _showKeyboard,
               onClose: () => setState(() => _showKeyboard = false),
-              onSendKey: (text) => _send('KEY:$text'),
-              onEnter: () => _send('ENTER'),
-              onBackspace: () => _send('BACKSPACE'),
+              onSendKey: (text) => _sendJson({'type': 'key', 'text': text}),
+              onEnter: () => _sendJson({'type': 'action', 'name': 'enter'}),
+              onBackspace: () =>
+                  _sendJson({'type': 'action', 'name': 'backspace'}),
             ),
           ],
         ),
@@ -194,8 +199,8 @@ class _GyroScreenState extends State<GyroScreen> {
 
         // Center scroll strip
         _ScrollStrip(
-          onScroll: (v) => _send('SCROLL:${v.toStringAsFixed(3)}'),
-          onFling: (v) => _send('SCROLL_FLING:${v.toStringAsFixed(3)}'),
+          onScroll: (v) => _sendJson({'type': 'scroll', 'value': v}),
+          onFling: (v) => _sendJson({'type': 'scroll_fling', 'velocity': v}),
         ),
 
         // Right click

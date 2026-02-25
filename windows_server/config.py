@@ -4,14 +4,16 @@
 
 # Network
 HOST: str = "0.0.0.0"   # Listen on all interfaces
-PORT: int = 5000         # TCP port the server binds to
+PORT: int = 5000         # WebSocket port  (ws://host:PORT)
 
 # Discovery broadcast (UDP) – mobile app scans this port to find the server
 BROADCAST_PORT: int = 5001          # UDP port for LAN discovery beacons
 BROADCAST_INTERVAL: float = 2.0     # seconds between each beacon
 
-# Socket I/O
-BUFFER_SIZE: int = 4096  # Bytes read per recv() call
+# Movement engine
+# The ActionExecutor background loop runs at this rate; keep in sync with the
+# client-side Timer.periodic interval in websocket_service.dart (120 Hz).
+MOVEMENT_HZ: int = 120
 
 # Mouse
 MOVE_DURATION: float = 0   # pyautogui moveRel duration (0 = instant)

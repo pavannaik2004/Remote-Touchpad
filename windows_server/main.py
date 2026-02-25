@@ -1,17 +1,23 @@
-# ─────────────────────────────────────────────
-# main.py  –  Application entry point
-# ─────────────────────────────────────────────
+# -------------------------------------------------
+# main.py  -  Application entry point (CLI / headless)
+# -------------------------------------------------
 """
-Remote Touchpad – Windows Server
-=================================
-Starts a TCP server on the configured HOST:PORT, waits for the
-Flutter app to connect, then continuously processes touchpad
-commands until the user presses Ctrl+C or the process is terminated.
+Remote Touchpad - Windows Server (WebSocket)
+============================================
+Starts a WebSocket server on the configured HOST:PORT, broadcasts
+the server IP via UDP so the Flutter app can auto-discover it, then
+continuously processes touchpad commands until the user presses
+Ctrl+C or the process is terminated.
 
 Usage
 -----
-  python main.py                   # default port 8080
+  python main.py                   # default port 5000
   python main.py --port 9090       # custom port
+
+Protocol
+--------
+  All commands are JSON text frames sent over a persistent WebSocket.
+  See server/command_parser.py for the full packet specification.
 
 Packaging
 ---------
@@ -21,30 +27,44 @@ Packaging
 from __future__ import annotations
 
 import argparse
+import asyncio
+import socket
 import sys
 
-# Force line-buffered stdout so logs are visible in all environments
-# (background terminals, redirected output, PyInstaller .exe console)
+# Force line-buffered stdout so logs are visible everywhere
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True)
 
 import config
 from server.action_executor import ActionExecutor
+from server.broadcast import BroadcastService
 from server.command_parser import CommandParser
-from server.connection_manager import ConnectionManager
+from server.ws_server import WebSocketServer
 from utils.logger import get_logger
+
+
+def _get_local_ip() -> str:
+    """Return the primary LAN IP (not 127.0.0.1)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+    finally:
+        s.close()
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="RemoteTouchpad",
-        description="Remote Touchpad Windows Server",
+        description="Remote Touchpad Windows Server (WebSocket)",
     )
     parser.add_argument(
         "--port",
         type=int,
         default=config.PORT,
-        help=f"TCP port to listen on (default: {config.PORT})",
+        help=f"WebSocket port to listen on (default: {config.PORT})",
     )
     parser.add_argument(
         "--host",
@@ -55,36 +75,47 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+async def _run_server(host: str, port: int, executor: ActionExecutor) -> None:
+    """Async entry point: build the chain and run the WS server forever."""
+    parser = CommandParser(executor)
+    server = WebSocketServer(parser, host=host, port=port)
+    await server.start()
+
+
 def main() -> None:
     log = get_logger("Main")
-
     args = parse_args()
 
-    log.info("=" * 50)
-    log.info("  Remote Touchpad Server  ")
-    log.info("=" * 50)
-    log.info("Binding to %s:%d", args.host, args.port)
-    log.info("Press Ctrl+C to stop the server.")
+    local_ip = _get_local_ip()
 
-    # Wire up the dependency chain
+    log.info("=" * 50)
+    log.info("  Remote Touchpad Server (WebSocket)  ")
+    log.info("=" * 50)
+    log.info("Local IP  : %s", local_ip)
+    log.info("WS address: ws://%s:%d", local_ip, args.port)
+    log.info("Open your mobile app and tap 'Scan' or enter the IP above.")
+    log.info("Press Ctrl+C to stop.")
+
     executor = ActionExecutor()
-    parser = CommandParser(executor)
-    manager = ConnectionManager(parser, host=args.host, port=args.port)
+
+    # UDP broadcast runs on a daemon thread so the phone can auto-discover
+    broadcast = BroadcastService(
+        server_ip=local_ip,
+        server_port=args.port,
+    )
+    broadcast.start()
 
     try:
-        manager.start()  # blocks until stop() is called or KeyboardInterrupt
+        asyncio.run(_run_server(host=args.host, port=args.port, executor=executor))
     except KeyboardInterrupt:
         log.info("Shutdown requested by user (Ctrl+C).")
     except OSError as exc:
-        log.critical("Cannot bind to %s:%d – %s", args.host, args.port, exc)
+        log.critical("Cannot bind to %s:%d - %s", args.host, args.port, exc)
         log.critical("Is another instance already running on that port?")
-        sys.exit(1)
-    except Exception as exc:
-        log.critical("Fatal error: %s", exc, exc_info=True)
-        sys.exit(1)
     finally:
-        manager.stop()
-        log.info("Server shut down cleanly.")
+        broadcast.stop()
+        executor.shutdown()
+        log.info("Server exited.")
 
 
 if __name__ == "__main__":
