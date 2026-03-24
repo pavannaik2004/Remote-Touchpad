@@ -20,13 +20,26 @@ from server.broadcast import BroadcastService
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServerThread
 from utils.logger import get_logger
+from utils.windows_registry import is_startup_enabled, enable_startup, disable_startup
 
 # ── Settings file ─────────────────────────────────────────────────────────────
 # In a PyInstaller exe __file__ points to a temp extraction dir that disappears
-# on exit.  Use the exe's own directory so settings survive restarts.
+# on exit.  Use AppData for installed apps, or exe directory for portable.
 if getattr(sys, "frozen", False):
-    _BASE_DIR = os.path.dirname(sys.executable)
+    # Running as PyInstaller .exe
+    # First try AppData (user folder for installed apps)
+    appdata_dir = os.path.expandvars(r"%APPDATA%\Remote Touchpad")
+    exe_dir = os.path.dirname(sys.executable)
+    
+    # Use AppData if we can write to it, otherwise use exe directory
+    try:
+        os.makedirs(appdata_dir, exist_ok=True)
+        _BASE_DIR = appdata_dir
+    except (OSError, Exception):
+        # Fall back to exe directory if AppData isn't writable
+        _BASE_DIR = exe_dir
 else:
+    # Running as Python script
     _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SETTINGS_FILE = os.path.join(_BASE_DIR, "settings.json")
@@ -260,6 +273,7 @@ class RemoteTouchpadApp(tk.Tk):
         self._broadcast: Optional[BroadcastService]      = None
         self._running    = False
         self._local_ip   = _get_local_ip()
+        self._startup_enabled = is_startup_enabled()
 
         self._build_window()
         self._build_ui()
@@ -269,11 +283,19 @@ class RemoteTouchpadApp(tk.Tk):
         self.log.info("Remote Touchpad ready.  Local IP: %s", self._local_ip)
         self.log.info("Default port: %d  |  Discovery UDP: %d",
                       self._settings["port"], config.BROADCAST_PORT)
-
-        if self._settings.get("auto_start"):
-            self.after(400, lambda: self._toggle_server(True))
+        self.log.info("Settings file: %s", SETTINGS_FILE)
+        
+        # Log auto-start status
+        auto_start_enabled = self._settings.get("auto_start", False)
+        self.log.info("Auto-start server: %s", "ENABLED" if auto_start_enabled else "DISABLED")
+        if not auto_start_enabled:
+            self.log.info("To enable: Settings → Check 'Auto-start server on launch' → Save Settings")
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        
+        # Schedule auto-start after UI is fully initialized
+        if auto_start_enabled:
+            self.after(800, self._auto_start_server)
 
     # ── Window chrome ─────────────────────────────────────────────────────────
 
@@ -555,11 +577,17 @@ class RemoteTouchpadApp(tk.Tk):
                                    fg=M3["on_surface"], font=FONT_LABEL_S, width=4)
         self._sens_lbl.pack(side=tk.LEFT, padx=(8, 0))
 
-        # Auto-start
+        # Auto-start server
         self._autostart_var = tk.BooleanVar(value=self._settings.get("auto_start", False))
         ttk.Checkbutton(grid, text="Auto-start server on launch",
                          variable=self._autostart_var).grid(
             row=2, column=0, columnspan=2, sticky=tk.W, pady=5)
+
+        # Launch on Windows startup
+        self._startup_var = tk.BooleanVar(value=self._startup_enabled)
+        ttk.Checkbutton(grid, text="Launch on Windows startup",
+                         variable=self._startup_var).grid(
+            row=3, column=0, columnspan=2, sticky=tk.W, pady=5)
 
         # Save button
         sv = tk.Canvas(inner, width=120, height=34,
@@ -606,14 +634,40 @@ class RemoteTouchpadApp(tk.Tk):
         else:
             self._stop_server()
 
-    def _start_server(self) -> None:
+    def _auto_start_server(self) -> None:
+        """Auto-start server during initialization (safe version)."""
+        try:
+            if not self._running:
+                self.log.info("Auto-starting server...")
+                self._start_server(show_errors=False)
+                # Give it a moment to start, then verify
+                self.after(500, self._verify_auto_start)
+        except Exception as exc:
+            import traceback
+            self.log.error("Exception during auto-start: %s", str(exc))
+            self.log.error("Details: %s", traceback.format_exc())
+    
+    def _verify_auto_start(self) -> None:
+        """Verify auto-start succeeded."""
         if self._running:
+            self.log.info("✓ Server auto-started successfully")
+        else:
+            self.log.warning("✗ Auto-start failed - server did not start")
+            self.log.info("Try starting manually with the Start Server button")
+
+    def _start_server(self, show_errors: bool = True) -> None:
+        if self._running:
+            self.log.info("Server already running, skipping start")
             return
 
-        port = self._get_validated_port()
+        port = self._get_validated_port(silent=not show_errors)
         if port is None:
-            self._toggle.set_state(False)
+            self.log.error("Invalid port configuration - check Settings")
+            if show_errors and hasattr(self, '_toggle'):
+                self._toggle.set_state(False)
             return
+        
+        self.log.info("Initializing server on port %d...", port)
 
         try:
             self._executor = ActionExecutor()
@@ -621,13 +675,18 @@ class RemoteTouchpadApp(tk.Tk):
             parser = CommandParser(self._executor)
             self._manager = WebSocketServerThread(parser, host=config.HOST, port=port)
             self._broadcast = BroadcastService(server_ip=self._local_ip, server_port=port)
+            self.log.info("Server components ready, starting threads...")
         except Exception as exc:
             import traceback as _tb
-            self._toggle.set_state(False)
-            messagebox.showerror(
-                "Failed to Start Server",
-                f"{type(exc).__name__}: {exc}\n\n{_tb.format_exc()}"
-            )
+            if show_errors:
+                if hasattr(self, '_toggle'):
+                    self._toggle.set_state(False)
+                messagebox.showerror(
+                    "Failed to Start Server",
+                    f"{type(exc).__name__}: {exc}\n\n{_tb.format_exc()}"
+                )
+            else:
+                self.log.error("Failed to start server: %s", exc)
             return
 
         # Wrap server thread so bind/listen errors are reported back to the GUI
@@ -644,6 +703,10 @@ class RemoteTouchpadApp(tk.Tk):
         self._chip.set_running(True)
         self._badge.set_active(True)
         self._port_lbl.configure(text=str(port))
+        
+        # Update toggle button if it exists (during auto-start it may not be created yet)
+        if hasattr(self, '_toggle'):
+            self._toggle.set_state(True)
 
         self.log.info("━" * 52)
         self.log.info("  Server started  →  %s : %d", self._local_ip, port)
@@ -699,6 +762,24 @@ class RemoteTouchpadApp(tk.Tk):
         port = self._get_validated_port()
         if port is None:
             return
+        
+        # Handle Windows startup registry
+        want_startup = self._startup_var.get()
+        if want_startup and not self._startup_enabled:
+            if enable_startup():
+                self._startup_enabled = True
+                self.log.info("✓ App registered for Windows startup")
+            else:
+                self.log.warning("✗ Failed to register for Windows startup")
+                self._startup_var.set(False)
+        elif not want_startup and self._startup_enabled:
+            if disable_startup():
+                self._startup_enabled = False
+                self.log.info("✓ App removed from Windows startup")
+            else:
+                self.log.warning("✗ Failed to remove from Windows startup")
+                self._startup_var.set(True)
+        
         data = {
             "port":        port,
             "sensitivity": round(self._sens_var.get(), 2),
@@ -712,15 +793,16 @@ class RemoteTouchpadApp(tk.Tk):
         self.log.info("Settings saved — port=%d  sensitivity=%.1f  auto_start=%s",
                        data["port"], data["sensitivity"], data["auto_start"])
 
-    def _get_validated_port(self) -> Optional[int]:
+    def _get_validated_port(self, silent: bool = False) -> Optional[int]:
         try:
             port = int(self._port_var.get().strip())
             if not 1024 <= port <= 65535:
                 raise ValueError
             return port
         except ValueError:
-            messagebox.showerror("Invalid Port",
-                                  "Port must be an integer between 1024 and 65535.")
+            if not silent:
+                messagebox.showerror("Invalid Port",
+                                      "Port must be an integer between 1024 and 65535.")
             return None
 
     def _gap(self, parent, h: int = 8) -> None:
