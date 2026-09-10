@@ -26,6 +26,7 @@ drag_end()         – release primary mouse button
 
 import ctypes
 import ctypes.wintypes
+import math
 import threading
 import time
 
@@ -48,6 +49,15 @@ _MOUSEEVENTF_HWHEEL = 0x1000
 # sub-notch deltas are legal and give high-resolution ("precision") scrolling
 # in apps that honour them.
 WHEEL_DELTA = 120
+
+# ── Pinch-zoom tuning ─────────────────────────────────────────────────────────
+# Accumulated log2(scale) per emitted wheel notch. 0.10 ≈ 7% per step, which
+# lines up with the zoom steps browsers use for Ctrl+wheel.
+_ZOOM_STEP = 0.10
+
+# If no zoom update arrives for this long, release Ctrl. Guards against a
+# client that drops mid-pinch leaving Ctrl held down.
+_ZOOM_IDLE_TIMEOUT = 0.4
 
 
 def _raw_move(dx: int, dy: int) -> None:
@@ -91,6 +101,14 @@ class ActionExecutor:
         self._accum_scroll_x: float = 0.0
         self._accum_scroll_y: float = 0.0
 
+        # ── Pinch-zoom (Ctrl held for the gesture's duration) ──────────────
+        # Re-entrant: zoom_update() calls zoom_start() when a start packet
+        # was dropped.
+        self._zoom_lock = threading.RLock()
+        self._zoom_active: bool = False
+        self._zoom_accum: float = 0.0
+        self._zoom_last_update: float = 0.0
+
         self._move_lock = threading.Lock()
         self._loop_running = True
         self._move_thread = None
@@ -114,6 +132,13 @@ class ActionExecutor:
 
     def _tick(self) -> None:
         """Drain one frame of accumulated move/scroll with sub-unit precision."""
+        # Watchdog: a client that vanished mid-pinch must not leave Ctrl held.
+        if self._zoom_active and (
+            time.monotonic() - self._zoom_last_update
+        ) > _ZOOM_IDLE_TIMEOUT:
+            self._log.warning("Zoom idle past %.1fs — releasing Ctrl", _ZOOM_IDLE_TIMEOUT)
+            self.zoom_end()
+
         with self._move_lock:
             self._accum_x += self._pending_dx
             self._accum_y += self._pending_dy
@@ -203,6 +228,57 @@ class ActionExecutor:
             self._scroll_vx = vx
             self._scroll_vy = vy
 
+    # ── Pinch-zoom ───────────────────────────────────────────────────────────
+
+    def zoom_start(self) -> None:
+        """Press and hold Ctrl so subsequent wheel notches read as zoom."""
+        with self._zoom_lock:
+            self._zoom_last_update = time.monotonic()
+            if self._zoom_active:
+                return
+            try:
+                keyboard.press("ctrl")
+                self._zoom_active = True
+                self._zoom_accum = 0.0
+            except Exception as exc:
+                self._log.error("zoom_start() failed: %s", exc)
+
+    def zoom_update(self, scale: float) -> None:
+        """Apply one per-tick scale ratio (d_now / d_prev).
+
+        Ratios are incremental rather than cumulative so a dropped packet
+        cannot cause drift.
+        """
+        if scale <= 0.0:
+            return
+        with self._zoom_lock:
+            if not self._zoom_active:
+                self.zoom_start()
+            self._zoom_last_update = time.monotonic()
+            self._zoom_accum += math.log2(scale)
+            try:
+                while self._zoom_accum >= _ZOOM_STEP:
+                    _raw_scroll(WHEEL_DELTA)
+                    self._zoom_accum -= _ZOOM_STEP
+                while self._zoom_accum <= -_ZOOM_STEP:
+                    _raw_scroll(-WHEEL_DELTA)
+                    self._zoom_accum += _ZOOM_STEP
+            except Exception as exc:
+                self._log.error("zoom_update(%r) failed: %s", scale, exc)
+
+    def zoom_end(self) -> None:
+        """Release Ctrl. Safe to call when no zoom is active."""
+        with self._zoom_lock:
+            if not self._zoom_active:
+                return
+            try:
+                keyboard.release("ctrl")
+            except Exception as exc:
+                self._log.error("zoom_end() failed: %s", exc)
+            finally:
+                self._zoom_active = False
+                self._zoom_accum = 0.0
+
     # ── Keyboard ─────────────────────────────────────────────────────────────
 
     def key(self, text: str) -> None:
@@ -276,6 +352,22 @@ class ActionExecutor:
             self._log.error("drag_end() failed: %s", exc)
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
+
+    def release_all(self) -> None:
+        """Release every held input. Called when a client disconnects.
+
+        Without this, a client that drops mid-drag leaves the left mouse
+        button held down permanently, and one that drops mid-pinch leaves
+        Ctrl held.
+        """
+        self.zoom_end()
+        if self._dragging:
+            self.drag_end()
+        with self._move_lock:
+            self._pending_dx = self._pending_dy = 0.0
+            self._pending_scroll_x = self._pending_scroll_y = 0.0
+            self._scroll_vx = self._scroll_vy = 0.0
+        self._log.info("All held inputs released.")
 
     def shutdown(self) -> None:
         """Stop the background movement loop (call on server exit)."""

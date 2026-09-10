@@ -76,3 +76,88 @@ def test_fling_zero_cancels(ex):
     ex.scroll_fling(0.0, 0.0)
     ex._tick()
     assert ex._scroll_vy == 0.0
+
+
+@pytest.fixture
+def keys(monkeypatch):
+    """Record every keyboard press/release as ('press'|'release', key)."""
+    events = []
+
+    class FakeKeyboard:
+        @staticmethod
+        def press(k):
+            events.append(("press", k))
+
+        @staticmethod
+        def release(k):
+            events.append(("release", k))
+
+        @staticmethod
+        def press_and_release(k):
+            events.append(("tap", k))
+
+    monkeypatch.setattr(ae, "keyboard", FakeKeyboard)
+    return events
+
+
+def test_zoom_holds_ctrl_for_the_whole_gesture(ex, keys):
+    ex.zoom_start()
+    ex.zoom_update(1.05)
+    ex.zoom_update(1.05)
+    assert keys == [("press", "ctrl")]
+
+    ex.zoom_end()
+    assert keys == [("press", "ctrl"), ("release", "ctrl")]
+
+
+def test_zoom_emits_a_notch_once_the_step_threshold_is_crossed(ex, keys):
+    ex.zoom_start()
+    # 2 ** 0.10 is one full step; anything smaller must not emit yet.
+    ex.zoom_update(1.01)
+    assert ex.calls["scroll"] == []
+
+    ex.zoom_update(2.0)          # log2 = 1.0, far past the 0.10 step
+    assert ex.calls["scroll"][0] == 120
+
+
+def test_zoom_out_emits_negative_notches(ex, keys):
+    ex.zoom_start()
+    ex.zoom_update(0.5)          # log2 = -1.0
+    assert ex.calls["scroll"][0] == -120
+
+
+def test_zoom_update_without_start_still_presses_ctrl(ex, keys):
+    ex.zoom_update(1.5)
+    assert ("press", "ctrl") in keys
+
+
+def test_zoom_ignores_nonpositive_scale(ex, keys):
+    ex.zoom_start()
+    ex.zoom_update(0.0)
+    ex.zoom_update(-1.0)
+    assert ex.calls["scroll"] == []
+
+
+def test_watchdog_releases_ctrl_after_idle_timeout(ex, keys, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(ae.time, "monotonic", lambda: now[0])
+
+    ex.zoom_start()
+    now[0] += ae._ZOOM_IDLE_TIMEOUT + 0.1
+    ex._tick()
+    assert ("release", "ctrl") in keys
+    assert ex._zoom_active is False
+
+
+def test_release_all_releases_ctrl_and_ends_drag(ex, keys, monkeypatch):
+    ups = []
+    monkeypatch.setattr(ae.pyautogui, "mouseDown", lambda: None)
+    monkeypatch.setattr(ae.pyautogui, "mouseUp", lambda: ups.append(1))
+
+    ex.zoom_start()
+    ex.drag_start()
+    ex.release_all()
+
+    assert ("release", "ctrl") in keys
+    assert ups == [1]
+    assert ex._dragging is False
