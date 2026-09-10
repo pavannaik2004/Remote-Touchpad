@@ -39,84 +39,126 @@ from utils.logger import get_logger
 pyautogui.FAILSAFE = config.PYAUTOGUI_FAILSAFE
 pyautogui.PAUSE = 0
 
-# ── Win32 mouse_event wrapper for lowest-latency relative moves ───────────────
+# ── Win32 mouse_event wrappers for lowest-latency input ───────────────────────
 _MOUSEEVENTF_MOVE = 0x0001
+_MOUSEEVENTF_WHEEL = 0x0800
+_MOUSEEVENTF_HWHEEL = 0x1000
+
+# One wheel notch. mouse_event's dwData is passed raw and unmultiplied, so
+# sub-notch deltas are legal and give high-resolution ("precision") scrolling
+# in apps that honour them.
+WHEEL_DELTA = 120
+
 
 def _raw_move(dx: int, dy: int) -> None:
     """Apply a relative mouse move using Win32 mouse_event (no pyautogui overhead)."""
     ctypes.windll.user32.mouse_event(_MOUSEEVENTF_MOVE, dx, dy, 0, 0)
 
 
+def _raw_scroll(delta: int) -> None:
+    """Vertical wheel. `delta` is in 1/120-notch units; +120 scrolls the view up."""
+    ctypes.windll.user32.mouse_event(_MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+
+
+def _raw_hscroll(delta: int) -> None:
+    """Horizontal wheel. `delta` is in 1/120-notch units; +120 scrolls the view right."""
+    ctypes.windll.user32.mouse_event(_MOUSEEVENTF_HWHEEL, 0, 0, delta, 0)
+
+
 class ActionExecutor:
-    def __init__(self) -> None:
+    def __init__(self, start_loop: bool = True) -> None:
         self._log = get_logger(self.__class__.__name__)
         self._dragging: bool = False
         # Adjustable sensitivity multiplier – can be updated live from the GUI
         self.sensitivity: float = 1.0
 
-        # ── 60 FPS smooth movement loop ────────────────────────────────────
-        # Incoming MOVE commands accumulate here; the loop drains them at 60 Hz.
+        # ── 120 FPS smooth movement loop ───────────────────────────────────
+        # Incoming MOVE commands accumulate here; the loop drains them.
         self._pending_dx: float = 0.0
         self._pending_dy: float = 0.0
         # Scroll accumulation and fling inertia (same loop, same lock)
-        self._pending_scroll: float = 0.0
-        self._scroll_velocity: float = 0.0   # per-tick fling; decays at 60 Hz
+        self._pending_scroll_x: float = 0.0
+        self._pending_scroll_y: float = 0.0
+        self._scroll_vx: float = 0.0   # per-tick fling, decays every tick
+        self._scroll_vy: float = 0.0
         self._scroll_friction: float = 0.975
         self._scroll_min_velocity: float = 0.5
+
+        # Fractional carry, drained by _tick(). Instance state so a single
+        # _tick() call is meaningful on its own and can be unit-tested.
+        self._accum_x: float = 0.0
+        self._accum_y: float = 0.0
+        self._accum_scroll_x: float = 0.0
+        self._accum_scroll_y: float = 0.0
+
         self._move_lock = threading.Lock()
         self._loop_running = True
-        self._move_thread = threading.Thread(
-            target=self._movement_loop, daemon=True, name="MoveLoop"
-        )
-        self._move_thread.start()
+        self._move_thread = None
+        if start_loop:
+            self._move_thread = threading.Thread(
+                target=self._movement_loop, daemon=True, name="MoveLoop"
+            )
+            self._move_thread.start()
 
         self._log.info("ActionExecutor ready (120 FPS move loop active.)")
 
     def _movement_loop(self) -> None:
-        """Drain accumulated move/scroll deltas at ~120 FPS with sub-unit precision."""
-        interval = 1.0 / 120
-        accum_x: float = 0.0
-        accum_y: float = 0.0
-        accum_scroll: float = 0.0
+        """Drive _tick() at ~120 FPS until shutdown()."""
+        interval = 1.0 / config.MOVEMENT_HZ
         while self._loop_running:
             t0 = time.perf_counter()
-
-            with self._move_lock:
-                accum_x += self._pending_dx
-                accum_y += self._pending_dy
-                self._pending_dx = 0.0
-                self._pending_dy = 0.0
-                # Scroll: drain pending delta + step fling inertia
-                accum_scroll += self._pending_scroll
-                self._pending_scroll = 0.0
-                self._scroll_velocity *= self._scroll_friction
-                if abs(self._scroll_velocity) < self._scroll_min_velocity:
-                    self._scroll_velocity = 0.0
-                accum_scroll += self._scroll_velocity
-
-            move_x = int(accum_x)
-            move_y = int(accum_y)
-            accum_x -= move_x   # keep sub-pixel remainder
-            accum_y -= move_y
-
-            if move_x != 0 or move_y != 0:
-                try:
-                    _raw_move(move_x, move_y)
-                except Exception as exc:
-                    self._log.error("_movement_loop move failed: %s", exc)
-
-            scroll_ticks = int(accum_scroll)
-            accum_scroll -= scroll_ticks   # keep sub-unit remainder
-            if scroll_ticks != 0:
-                try:
-                    pyautogui.scroll(scroll_ticks)
-                except Exception as exc:
-                    self._log.error("_movement_loop scroll failed: %s", exc)
-
-            elapsed = time.perf_counter() - t0
-            sleep_t = interval - elapsed
+            self._tick()
+            sleep_t = interval - (time.perf_counter() - t0)
             if sleep_t > 0:
                 time.sleep(sleep_t)
+
+    def _tick(self) -> None:
+        """Drain one frame of accumulated move/scroll with sub-unit precision."""
+        with self._move_lock:
+            self._accum_x += self._pending_dx
+            self._accum_y += self._pending_dy
+            self._pending_dx = 0.0
+            self._pending_dy = 0.0
+
+            self._accum_scroll_x += self._pending_scroll_x
+            self._accum_scroll_y += self._pending_scroll_y
+            self._pending_scroll_x = 0.0
+            self._pending_scroll_y = 0.0
+
+            self._scroll_vx *= self._scroll_friction
+            self._scroll_vy *= self._scroll_friction
+            if abs(self._scroll_vx) < self._scroll_min_velocity:
+                self._scroll_vx = 0.0
+            if abs(self._scroll_vy) < self._scroll_min_velocity:
+                self._scroll_vy = 0.0
+            self._accum_scroll_x += self._scroll_vx
+            self._accum_scroll_y += self._scroll_vy
+
+        move_x = int(self._accum_x)
+        move_y = int(self._accum_y)
+        self._accum_x -= move_x   # keep sub-pixel remainder
+        self._accum_y -= move_y
+        if move_x != 0 or move_y != 0:
+            try:
+                _raw_move(move_x, move_y)
+            except Exception as exc:
+                self._log.error("_tick move failed: %s", exc)
+
+        sy = int(self._accum_scroll_y)
+        self._accum_scroll_y -= sy
+        if sy != 0:
+            try:
+                _raw_scroll(sy)
+            except Exception as exc:
+                self._log.error("_tick scroll failed: %s", exc)
+
+        sx = int(self._accum_scroll_x)
+        self._accum_scroll_x -= sx
+        if sx != 0:
+            try:
+                _raw_hscroll(sx)
+            except Exception as exc:
+                self._log.error("_tick hscroll failed: %s", exc)
 
     # ── Cursor ──────────────────────────────────────────────────────────────
 
@@ -144,13 +186,13 @@ class ActionExecutor:
         """Accumulate scroll delta; the 60 FPS loop dispatches with sub-unit precision.
         Calling this also cancels any active fling inertia (finger is touching)."""
         with self._move_lock:
-            self._pending_scroll += value
-            self._scroll_velocity = 0.0  # active touch overrides inertia
+            self._pending_scroll_y += value
+            self._scroll_vy = 0.0  # active touch overrides inertia
 
     def scroll_fling(self, velocity: float) -> None:
         """Start scroll inertia at the given per-tick velocity; decays at 60 FPS."""
         with self._move_lock:
-            self._scroll_velocity = velocity
+            self._scroll_vy = velocity
 
     # ── Keyboard ─────────────────────────────────────────────────────────────
 
