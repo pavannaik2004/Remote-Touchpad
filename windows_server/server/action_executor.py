@@ -182,17 +182,26 @@ class ActionExecutor:
 
     # ── Scroll ───────────────────────────────────────────────────────────────
 
-    def scroll(self, value: float) -> None:
-        """Accumulate scroll delta; the 60 FPS loop dispatches with sub-unit precision.
-        Calling this also cancels any active fling inertia (finger is touching)."""
-        with self._move_lock:
-            self._pending_scroll_y += value
-            self._scroll_vy = 0.0  # active touch overrides inertia
+    def scroll(self, dx: float, dy: float) -> None:
+        """Accumulate a scroll delta in 1/120-notch units.
 
-    def scroll_fling(self, velocity: float) -> None:
-        """Start scroll inertia at the given per-tick velocity; decays at 60 FPS."""
+        +dy scrolls the view up, +dx scrolls the view right.
+        An active touch overrides fling inertia, so this cancels it.
+        """
         with self._move_lock:
-            self._scroll_vy = velocity
+            self._pending_scroll_x += dx
+            self._pending_scroll_y += dy
+            self._scroll_vx = 0.0
+            self._scroll_vy = 0.0
+
+    def scroll_fling(self, vx: float, vy: float) -> None:
+        """Start 2-D scroll inertia at the given per-tick velocity.
+
+        (0.0, 0.0) cancels an active fling.
+        """
+        with self._move_lock:
+            self._scroll_vx = vx
+            self._scroll_vy = vy
 
     # ── Keyboard ─────────────────────────────────────────────────────────────
 

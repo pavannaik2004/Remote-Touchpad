@@ -37,3 +37,42 @@ def test_move_accumulates_and_keeps_subpixel_remainder(ex):
     ex.move(0.5, 0.0)
     ex._tick()
     assert ex.calls["move"] == [(1, 0), (1, 0)]
+
+
+def test_scroll_drains_both_axes(ex):
+    ex.scroll(30.0, -45.0)
+    ex._tick()
+    assert ex.calls["scroll"] == [-45]
+    assert ex.calls["hscroll"] == [30]
+
+
+def test_scroll_keeps_subnotch_remainder(ex):
+    ex.scroll(0.0, 0.6)
+    ex._tick()
+    assert ex.calls["scroll"] == []   # 0.6 rounds to 0, nothing emitted
+
+    ex.scroll(0.0, 0.6)
+    ex._tick()
+    assert ex.calls["scroll"] == [1]  # carry completes the unit
+
+
+def test_scroll_cancels_active_fling(ex):
+    ex.scroll_fling(0.0, 40.0)
+    ex.scroll(0.0, 5.0)
+    assert ex._scroll_vy == 0.0
+
+
+def test_fling_decays_to_zero(ex):
+    ex.scroll_fling(0.0, 40.0)
+    for _ in range(500):
+        ex._tick()
+    assert ex._scroll_vy == 0.0
+    # It moved the view before stopping.
+    assert sum(ex.calls["scroll"]) > 0
+
+
+def test_fling_zero_cancels(ex):
+    ex.scroll_fling(0.0, 40.0)
+    ex.scroll_fling(0.0, 0.0)
+    ex._tick()
+    assert ex._scroll_vy == 0.0
