@@ -17,6 +17,11 @@ enter()            – press Enter
 backspace()        – press Backspace
 alt_tab()          – Alt + Tab (app switcher)
 win_d()            – Win + D  (show desktop)
+app_next()         – Alt + Tab (switch to next app)
+app_prev()         – Alt + Shift + Tab (switch to previous app)
+task_view()        – Win + Tab (open task view)
+desktop_next()     – Ctrl + Win + Right (switch to next virtual desktop)
+desktop_prev()     – Ctrl + Win + Left (switch to previous virtual desktop)
 volume_up()        – media volume up
 volume_down()      – media volume down
 mute()             – media mute toggle
@@ -336,6 +341,41 @@ class ActionExecutor:
             pyautogui.hotkey("win", "d")
         except Exception as exc:
             self._log.error("win_d() failed: %s", exc)
+
+    def app_next(self) -> None:
+        """Switch to the next app (three-finger swipe right)."""
+        try:
+            pyautogui.hotkey("alt", "tab")
+        except Exception as exc:
+            self._log.error("app_next() failed: %s", exc)
+
+    def app_prev(self) -> None:
+        """Switch to the previous app (three-finger swipe left)."""
+        try:
+            pyautogui.hotkey("alt", "shift", "tab")
+        except Exception as exc:
+            self._log.error("app_prev() failed: %s", exc)
+
+    def task_view(self) -> None:
+        """Open Task View (three-finger swipe up)."""
+        try:
+            pyautogui.hotkey("win", "tab")
+        except Exception as exc:
+            self._log.error("task_view() failed: %s", exc)
+
+    def desktop_next(self) -> None:
+        """Switch to the next virtual desktop (four-finger swipe right)."""
+        try:
+            pyautogui.hotkey("ctrl", "win", "right")
+        except Exception as exc:
+            self._log.error("desktop_next() failed: %s", exc)
+
+    def desktop_prev(self) -> None:
+        """Switch to the previous virtual desktop (four-finger swipe left)."""
+        try:
+            pyautogui.hotkey("ctrl", "win", "left")
+        except Exception as exc:
+            self._log.error("desktop_prev() failed: %s", exc)
 
     # ── Media / Volume ───────────────────────────────────────────────────────
 

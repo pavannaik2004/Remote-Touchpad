@@ -416,3 +416,20 @@ def test_zoom_watchdog_re_arms_logging_after_successful_release(
     assert len(logs["warnings"]) == 1
     assert len(logs["errors"]) == 1
     assert release_attempts["count"] == 5
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("app_next", ("alt", "tab")),
+        ("app_prev", ("alt", "shift", "tab")),
+        ("task_view", ("win", "tab")),
+        ("desktop_next", ("ctrl", "win", "right")),
+        ("desktop_prev", ("ctrl", "win", "left")),
+    ],
+)
+def test_system_actions_send_the_right_hotkey(ex, monkeypatch, method, expected):
+    sent = []
+    monkeypatch.setattr(ae.pyautogui, "hotkey", lambda *keys: sent.append(keys))
+    getattr(ex, method)()
+    assert sent == [expected]
