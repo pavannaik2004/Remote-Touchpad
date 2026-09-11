@@ -60,12 +60,24 @@ UTF-8 JSON text frames, phone → PC only (the server never replies on the WebSo
 ```
 {"type":"move","dx":<float>,"dy":<float>}
 {"type":"click","button":"left"|"right"|"double"}
-{"type":"scroll","value":<float>}                  // positive = up; cancels any fling
-{"type":"scroll_fling","velocity":<float>}         // 0.0 cancels
+{"type":"scroll","dx":<float>,"dy":<float>}        // +dy scrolls the view up, +dx right; cancels any fling
+{"type":"scroll_fling","vx":<float>,"vy":<float>}  // (0,0) cancels
+{"type":"zoom","phase":"start"|"update"|"end","scale":<float>}
 {"type":"key","text":<string>}
-{"type":"action","name":"alt_tab"|"win_d"|"enter"|"backspace"|"volume_up"|"volume_down"|"mute"}
+{"type":"action","name":"alt_tab"|"win_d"|"enter"|"backspace"|"volume_up"|"volume_down"|"mute"|
+                        "app_prev"|"app_next"|"task_view"|"desktop_prev"|"desktop_next"}
 {"type":"drag","state":"start"|"end"}
 ```
+
+Scroll and fling values are in **1/120-notch units** — `mouse_event`'s `dwData` is passed raw and
+unmultiplied, so sub-notch deltas give high-resolution scrolling in apps that honour them (Chrome
+does; Explorer accumulates to a whole notch). Never reintroduce `pyautogui.scroll`/`hscroll`: they
+call `_position()` and `_size()` on every invocation, two extra Win32 round-trips per tick inside a
+120 Hz loop.
+
+`zoom`'s `scale` is a **per-tick ratio** (distance now / distance last tick), not cumulative, so a
+dropped packet cannot cause drift. The server holds Ctrl down for the whole gesture and emits wheel
+notches from accumulated `log2(scale)`.
 
 Discovery is separate: the server broadcasts `REMOTE_TOUCHPAD:<ip>:<port>` as a plain UDP datagram to
 the LAN broadcast address every 2 s on port 5001 (`server/broadcast.py`); the client listens on the
@@ -85,33 +97,90 @@ Three concurrent contexts, deliberately separated:
    older TCP `ConnectionManager`; `stop()` reaches into the loop via `call_soon_threadsafe`. Frame
    handling is synchronous — `CommandParser.parse_and_execute` must never block, or input stalls.
 3. **MoveLoop thread** (`server/action_executor.py`) is the latency-critical piece. `move()` and
-   `scroll()` only *accumulate* deltas under a lock; a 120 Hz daemon loop drains them, keeps
-   sub-pixel/sub-tick remainders across ticks, decays fling velocity by a friction constant, and
-   applies movement through `ctypes` `user32.mouse_event` rather than pyautogui (pyautogui is used
-   only for clicks, scroll, and typing). This decoupling is what smooths network jitter — do not
-   "simplify" it by calling the OS directly from the WebSocket handler.
+   `scroll()` only *accumulate* deltas under a lock; `_movement_loop` drives `_tick()` at
+   `config.MOVEMENT_HZ`, which drains both axes, keeps sub-pixel/sub-tick remainders across ticks,
+   decays fling velocity by a friction constant, and applies input through `ctypes`
+   `user32.mouse_event` (`_raw_move`, `_raw_scroll`, `_raw_hscroll`) rather than pyautogui —
+   pyautogui is used only for clicks, typing and hotkeys. This decoupling is what smooths network
+   jitter; do not "simplify" it by calling the OS directly from the WebSocket handler. `_tick()` is
+   deliberately callable on its own so tests can drive one frame at a time —
+   `ActionExecutor(start_loop=False)` builds an executor with no background thread.
 
 `CommandParser` never raises: unknown packet types and bad arguments are logged and dropped, which
 keeps a malformed client from killing the connection.
+
+**Held input must always be released.** `drag_start()` presses the left mouse button and pinch-zoom
+holds Ctrl down for the whole gesture, so anything that ends a session abnormally has to let go.
+Three guards do that, and all three matter:
+
+- `ws_server._handle_connection`'s `finally` calls `CommandParser.on_client_disconnected()` →
+  `ActionExecutor.release_all()`, so a client that drops mid-drag or mid-pinch cannot strand the
+  button or the modifier.
+- `_tick()` opens with a watchdog that releases Ctrl when no `zoom update` has arrived for
+  `_ZOOM_IDLE_TIMEOUT`. It must stay **outside** the `with self._move_lock:` block: `release_all()`
+  takes `_zoom_lock` before `_move_lock`, so acquiring them the other way round here would invert
+  the lock order.
+- `zoom_end()` clears `_zoom_active` only when `keyboard.release("ctrl")` actually succeeded. On
+  failure the flag stays set so the watchdog retries; a `finally` that cleared it unconditionally
+  would make every retry path early-return and leave Ctrl held forever. The retry is unbounded but
+  its *logging* is throttled via `_zoom_logging_suppressed`, otherwise a persistent failure floods
+  the Tk log widget at 120 Hz.
 
 ### Client structure
 
 `ConnectScreen` (manual IP entry + UDP scan) → `TouchpadScreen` or `GyroScreen`, both holding a shared
 `WebSocketService`. That service owns reconnection: a `_generation` counter invalidates stale
 reconnect timers and orphaned socket callbacks so a rapid connect/disconnect cycle cannot spawn
-duplicate sockets. `TouchpadScreen` batches pointer deltas into a `Timer.periodic` at 120 Hz and sends
-one `move` packet per tick — matching the server's `MOVEMENT_HZ`.
+duplicate sockets.
+
+`TouchpadScreen` owns **no** gesture state. It forwards `Contact`s to
+`services/gesture_recognizer.dart` and serialises the typed events that come back
+(`services/gesture_events.dart`). A 120 Hz `Timer.periodic` advances a monotonic `_clock` and drives
+`recognizer.tick(now)`, which both flushes accumulated movement and fires time-based transitions.
+
+`TouchpadGestureRecognizer` is **pure Dart with injected time** — no widget imports, no `Timer`, no
+`DateTime.now()`. Time arrives only via `Contact.timestamp` (from `PointerEvent.timeStamp`) and the
+`tick(now)` argument. That is what makes tap, long-press and hold-to-drag timings deterministic
+under test, and it is why `tick` must be driven with a monotonically increasing `Duration`.
+
+Its core is a **mode lock**. A touch session starts undecided and resolves to exactly one mode, which
+then holds until every finger lifts:
+
+```
+IDLE ─1f→ POINT → TAP | DRAG        ─3f/4f→ MULTI_UNDECIDED → SWIPE | DRAG3
+     ─2f→ TWO_UNDECIDED → SCROLL | ZOOM | RIGHT_TAP
+```
+
+Two rules carry most of the weight. `_Mode.spent` means "session over, ignore everything until the
+glass is clear" — without it, lifting fingers one at a time restarts recognition and the remaining
+finger starts moving the cursor. And a new finger landing on an **already-resolved** session ends
+that session cleanly via `_finishResolvedSession` rather than overwriting `_mode`; skipping that
+orphans a `DragGesture(start)` and leaves the left mouse button held down on the PC.
 
 ### Config and settings
 
 - `windows_server/config.py` — compile-time defaults (host, ports, `MOVEMENT_HZ`, log level).
-  `MOVEMENT_HZ` is documented as the pair of the client's 120 Hz timer, but `ActionExecutor`
-  hardcodes `1.0 / 120` in its loop; changing `MOVEMENT_HZ` alone has no effect.
+  `_movement_loop` reads `config.MOVEMENT_HZ`, so changing it does take effect; keep it in step with
+  the client's 120 Hz tick timer.
 - `windows_server/settings.json` — runtime, GUI-editable (`port`, `sensitivity`, `auto_start`),
   written next to the executable/source by `gui/app.py`.
 - Sensitivity is applied on **both** sides: `TouchpadScreen._sensitivity` scales deltas before send,
   `ActionExecutor.sensitivity` scales again on receive. They multiply.
 - `utils/windows_registry.py` toggles auto-start via `HKCU\...\CurrentVersion\Run`.
+
+## Tests
+
+- **Server** — `cd windows_server && python -m pytest tests/ -v` (35 tests). `test_action_executor.py`
+  drives `_tick()` one frame at a time with the OS calls monkeypatched; `test_command_parser.py`
+  dispatches packets at a recording double.
+- **Client** — `cd flutter_app && flutter test test/gesture_recognizer_test.dart` (29 tests). The
+  harness feeds synthetic `Contact` streams and advances an injected clock, so every timing is
+  deterministic.
+
+`flutter_app/test/widget_test.dart` **fails, and did so long before this work**: it trips
+`'!timersPending'` on a pending 5-second timer — the same duration as `UdpDiscoveryService.discover`'s
+default scan timeout, which `ConnectScreen` starts on launch and the test never lets elapse. A plain
+`flutter test` therefore shows one failure; it is unrelated to the gesture code.
 
 ## Known stale code
 
