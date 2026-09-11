@@ -219,10 +219,11 @@ class TouchpadGestureRecognizer {
 
     final dx = (c.position.dx - prev.dx) * sensitivity;
     final dy = (c.position.dy - prev.dy) * sensitivity;
-    if (dx.abs() > 0.1 || dy.abs() > 0.1) {
-      _pendingDx += dx;
-      _pendingDy += dy;
-    }
+    // Accumulate every delta, however small — tick()'s threshold (below) is
+    // the single filter that decides when accumulated movement is worth
+    // flushing. Gating here too would silently drop slow, deliberate motion.
+    _pendingDx += dx;
+    _pendingDy += dy;
   }
 
   void _handleTwoFingerMove(Duration now) {
@@ -256,12 +257,12 @@ class TouchpadGestureRecognizer {
       // is a leftward view scroll, so dx is negated.
       final dx = -(centroid.dx - _lastCentroid.dx) * kScrollScale;
       _lastCentroid = centroid;
-      if (dx.abs() > 0.1 || dy.abs() > 0.1) {
-        _lastScrollDx = dx;
-        _lastScrollDy = dy;
-        _lastScrollAt = now;
-        _emit(ScrollGesture(dx, dy));
-      }
+      // Emit every centroid delta, however small — the server accumulates
+      // sub-notch scroll units, so gating here only discards slow scrolling.
+      _lastScrollDx = dx;
+      _lastScrollDy = dy;
+      _lastScrollAt = now;
+      _emit(ScrollGesture(dx, dy));
     } else if (_mode == _Mode.zoom) {
       if (_lastSpread <= 0.0 || spread <= 0.0) return;
       final ratio = spread / _lastSpread;
@@ -292,10 +293,9 @@ class TouchpadGestureRecognizer {
       final dx = (centroid.dx - _lastCentroid.dx) * sensitivity;
       final dy = (centroid.dy - _lastCentroid.dy) * sensitivity;
       _lastCentroid = centroid;
-      if (dx.abs() > 0.1 || dy.abs() > 0.1) {
-        _pendingDx += dx;
-        _pendingDy += dy;
-      }
+      // Accumulate every delta; tick()'s threshold is the single filter.
+      _pendingDx += dx;
+      _pendingDy += dy;
     }
     // _Mode.swipe: already fired for this session; ignore further movement.
   }

@@ -8,25 +8,35 @@ never brings down the server.
 
 Supported actions
 -----------------
-move(dx, dy)       – relative cursor movement
-click(button)      – left / right click
-scroll(value)      – vertical scroll delta  (float, positive = up; cancels fling)
-scroll_fling(vel)  – start scroll inertia   (float per-tick velocity, server decays at 60 Hz)
-key(text)          – type arbitrary text
-enter()            – press Enter
-backspace()        – press Backspace
-alt_tab()          – Alt + Tab (app switcher)
-win_d()            – Win + D  (show desktop)
-app_next()         – Alt + Tab (switch to next app)
-app_prev()         – Alt + Shift + Tab (switch to previous app)
-task_view()        – Win + Tab (open task view)
-desktop_next()     – Ctrl + Win + Right (switch to next virtual desktop)
-desktop_prev()     – Ctrl + Win + Left (switch to previous virtual desktop)
-volume_up()        – media volume up
-volume_down()      – media volume down
-mute()             – media mute toggle
-drag_start()       – hold primary mouse button
-drag_end()         – release primary mouse button
+move(dx, dy)         – relative cursor movement
+click(button)        – left / right / double click
+scroll(dx, dy)       – 2-axis scroll delta (float, 1/120-notch units;
+                        +dy scrolls up, +dx scrolls right; cancels fling)
+scroll_fling(vx, vy) – start 2-axis scroll inertia (float per-tick velocity;
+                        (0.0, 0.0) cancels; decays at config.MOVEMENT_HZ,
+                        currently 120 Hz)
+zoom_start()         – press and hold Ctrl for the duration of a pinch
+zoom_update(scale)   – apply one per-tick pinch scale ratio as wheel notches
+zoom_end()           – release Ctrl; safe to call when no zoom is active
+key(text)            – type arbitrary text
+enter()              – press Enter
+backspace()          – press Backspace
+alt_tab()            – Alt + Tab (app switcher)
+win_d()              – Win + D  (show desktop)
+app_next()           – Alt + Tab (switch to next app)
+app_prev()           – Alt + Shift + Tab (switch to previous app)
+task_view()          – Win + Tab (open task view)
+desktop_next()       – Ctrl + Win + Right (switch to next virtual desktop)
+desktop_prev()       – Ctrl + Win + Left (switch to previous virtual desktop)
+volume_up()          – media volume up
+volume_down()        – media volume down
+mute()               – media mute toggle
+drag_start()         – hold primary mouse button
+drag_end()           – release primary mouse button
+release_all()        – release every held input (Ctrl, mouse button, pending
+                        motion/scroll/fling); called on client disconnect and
+                        on server shutdown
+shutdown()           – stop the background movement loop
 """
 
 import ctypes
@@ -199,7 +209,7 @@ class ActionExecutor:
     # ── Cursor ──────────────────────────────────────────────────────────────
 
     def move(self, dx: float, dy: float) -> None:
-        """Accumulate float delta; the 60 FPS loop applies it smoothly."""
+        """Accumulate float delta; the 120 FPS loop applies it smoothly."""
         with self._move_lock:
             self._pending_dx += dx * self.sensitivity
             self._pending_dy += dy * self.sensitivity

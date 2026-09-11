@@ -5,6 +5,7 @@ rather than a real ActionExecutor.
 """
 import pytest
 
+from server.action_executor import ActionExecutor
 from server.command_parser import CommandParser
 
 
@@ -66,3 +67,35 @@ def test_malformed_packets_never_raise(parser):
     parser.parse_and_execute({"type": "nope"})                    # unknown type
     parser.parse_and_execute({})                                  # no type
     assert parser._executor.calls == []
+
+
+def test_parser_only_calls_methods_the_real_executor_has():
+    """Pin the one silent-failure mode in the protocol.
+
+    _handle_* methods resolve executor attributes lazily, and
+    parse_and_execute() swallows all exceptions — so a typo in a handler's
+    executor call (e.g. ex.zoom_strat instead of ex.zoom_start) would be a
+    silently dead gesture that no other test catches, because FakeExecutor's
+    __getattr__ answers to any name. This test pins today's verified-clean
+    state by cross-checking every name the parser actually called, and every
+    name in its eager _actions dict, against the real ActionExecutor class.
+    """
+    p = CommandParser(FakeExecutor())
+    for pkt in [
+        {"type": "move", "dx": 1.0, "dy": 1.0},
+        {"type": "click", "button": "left"},
+        {"type": "scroll", "dx": 1.0, "dy": 1.0},
+        {"type": "scroll_fling", "vx": 1.0, "vy": 1.0},
+        {"type": "zoom", "phase": "start", "scale": 1.0},
+        {"type": "zoom", "phase": "update", "scale": 1.1},
+        {"type": "zoom", "phase": "end", "scale": 1.0},
+        {"type": "key", "text": "a"},
+        {"type": "drag", "state": "start"},
+        {"type": "drag", "state": "end"},
+    ]:
+        p.parse_and_execute(pkt)
+    p.on_client_disconnected()
+    for name, _ in p._executor.calls:
+        assert hasattr(ActionExecutor, name), name
+    for name in p._actions:
+        assert hasattr(ActionExecutor, name), name
