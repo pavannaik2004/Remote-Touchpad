@@ -32,7 +32,19 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   late final TouchpadGestureRecognizer _recognizer;
   StreamSubscription<GestureEvent>? _gestureSub;
   Timer? _tickTimer;
-  Duration _clock = Duration.zero;
+
+  // `tick()` needs a `now` in the SAME epoch as `Contact.timestamp` (which is
+  // `PointerEvent.timeStamp`, i.e. time since the Flutter engine started) —
+  // the recognizer subtracts the two directly (`now - downAt`) to drive
+  // long-press and three-finger-hold. A zero-based counter here would make
+  // that subtraction wildly negative and silently kill both gestures (this
+  // is exactly the hardware-verified bug this field exists to prevent — do
+  // not reintroduce one). We track the last real pointer timestamp plus how
+  // much wall-clock time has elapsed since, so `now` keeps advancing between
+  // pointer events (needed so a motionless finger still reaches the
+  // long-press threshold) while staying anchored to the engine's epoch.
+  Duration _lastEventStamp = Duration.zero;
+  final Stopwatch _sinceLastEvent = Stopwatch();
 
   // ── UI state ──────────────────────────────────────────────────────────────────
 
@@ -57,9 +69,12 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
 
     // Drive the recognizer's clock at 120 Hz. This both flushes accumulated
     // movement and fires the time-based transitions (long-press, 3-finger hold).
+    // `now` is derived from the last real pointer timestamp plus elapsed
+    // wall-clock time since — see _lastEventStamp/_sinceLastEvent above for
+    // why this must NOT be a simple zero-based accumulator.
     _tickTimer = Timer.periodic(const Duration(microseconds: 8334), (_) {
-      _clock += const Duration(microseconds: 8334);
-      _recognizer.tick(_clock);
+      final now = _lastEventStamp + _sinceLastEvent.elapsed;
+      _recognizer.tick(now);
     });
 
     // Keep screen on while touchpad is active
@@ -86,18 +101,39 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
         timestamp: e.timeStamp,
       );
 
+  /// Anchors [_lastEventStamp] to this event's timestamp and restarts
+  /// [_sinceLastEvent] from zero, so the next timer tick's `now` resumes
+  /// counting forward from a fresh, real pointer timestamp instead of
+  /// drifting further from one captured events ago. Called for every pointer
+  /// event — down, move, up, and cancel alike.
+  void _recordEventTime(PointerEvent e) {
+    _lastEventStamp = e.timeStamp;
+    _sinceLastEvent
+      ..reset()
+      ..start();
+  }
+
   void _onPointerDown(PointerDownEvent e) {
+    _recordEventTime(e);
     // A new touch cancels any inertia still running on the server.
     _sendJson({'type': 'scroll_fling', 'vx': 0.0, 'vy': 0.0});
     _recognizer.pointerDown(_contact(e));
   }
 
-  void _onPointerMove(PointerMoveEvent e) => _recognizer.pointerMove(_contact(e));
+  void _onPointerMove(PointerMoveEvent e) {
+    _recordEventTime(e);
+    _recognizer.pointerMove(_contact(e));
+  }
 
-  void _onPointerUp(PointerUpEvent e) =>
-      _recognizer.pointerUp(e.pointer, e.timeStamp);
+  void _onPointerUp(PointerUpEvent e) {
+    _recordEventTime(e);
+    _recognizer.pointerUp(e.pointer, e.timeStamp);
+  }
 
-  void _onPointerCancel(PointerCancelEvent e) => _recognizer.cancel();
+  void _onPointerCancel(PointerCancelEvent e) {
+    _recordEventTime(e);
+    _recognizer.cancel();
+  }
 
   /// Translates recognizer output into protocol packets. This is the only
   /// place in the widget that knows the wire format.

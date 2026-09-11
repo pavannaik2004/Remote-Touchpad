@@ -541,4 +541,52 @@ void main() {
 
     expect(h.of<SwipeGesture>().length, 1);
   });
+
+  test(
+      'long-press requires tick()\'s now and Contact.timestamp to share one '
+      'epoch', () async {
+    // Reproduces the production bug this branch fixes: touchpad_screen.dart
+    // fed pointerDown/pointerMove real PointerEvent.timeStamp values (time
+    // since the Flutter engine started — already large by the time a user
+    // touches the screen) while driving tick() from a Duration that started
+    // at Duration.zero when the widget was built. `now - downAt` was then a
+    // large NEGATIVE duration that never crossed kLongPressMs, so
+    // long-press-to-drag silently never fired on real hardware, even after
+    // holding a finger still for seconds.
+    //
+    // Unlike Harness (which drives Contact.timestamp and tick() off one
+    // shared counter, hiding this class of bug by construction), this test
+    // deliberately feeds them from two unrelated epochs to pin the
+    // recognizer's half of the contract: it trusts that both inputs share
+    // an epoch and does not — and must not — try to reconcile a mismatch
+    // itself, which would only hide this class of caller bug rather than
+    // surface it.
+    final recognizer = TouchpadGestureRecognizer();
+    final events = <GestureEvent>[];
+    recognizer.events.listen(events.add);
+
+    // A Contact timestamp drawn from a large, "engine uptime"-style epoch.
+    recognizer.pointerDown(
+      Contact(
+        id: 1,
+        position: Offset.zero,
+        timestamp: const Duration(seconds: 500),
+      ),
+    );
+
+    // tick() driven from an unrelated epoch that starts at zero — well past
+    // kLongPressMs in ITS OWN terms, but nowhere near contact epoch's
+    // 500-second base.
+    recognizer.tick(const Duration(milliseconds: kLongPressMs + 200));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      events.whereType<DragGesture>(),
+      isEmpty,
+      reason: 'mismatched epochs must not let now - downAt cross the '
+          'long-press threshold',
+    );
+
+    recognizer.dispose();
+  });
 }
