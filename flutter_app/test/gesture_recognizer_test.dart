@@ -112,4 +112,110 @@ void main() {
 
     expect(h.of<DragGesture>().last.phase, DragPhase.end);
   });
+
+  test('two fingers translating together lock into scroll', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    // Move both down by well past the scroll threshold.
+    h.move(1, 100, 200 + kScrollThreshold + 10);
+    h.move(2, 140, 200 + kScrollThreshold + 10);
+    await h.advance(16);
+
+    final s = h.of<ScrollGesture>();
+    expect(s, isNotEmpty);
+    expect(s.last.dy, greaterThan(0)); // swipe down scrolls the view up
+    expect(h.of<ZoomGesture>(), isEmpty);
+  });
+
+  /// Two fingers at x=100 and x=300, spread symmetrically about their midpoint.
+  ///
+  /// Steps must be small: `pointerMove` delivers one finger at a time, so a
+  /// large first step drifts the centroid past `kScrollThreshold` and the
+  /// session locks into SCROLL before the spread is ever evaluated. At 6px per
+  /// finger the intermediate centroid drift is 3px, well under the threshold.
+  Future<void> pinch(Harness h, double step, int steps) async {
+    var left = 100.0;
+    var right = 300.0;
+    for (var i = 0; i < steps; i++) {
+      left -= step;
+      right += step;
+      h.move(1, left, 200);
+      h.move(2, right, 200);
+      await h.advance(16);
+    }
+  }
+
+  test('two fingers spreading apart lock into zoom', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 300, 200);
+    await pinch(h, 6, 5);
+
+    final z = h.of<ZoomGesture>();
+    expect(z.first.phase, ZoomPhase.start);
+    expect(z.last.scale, greaterThan(1.0)); // spreading zooms in
+    expect(h.of<ScrollGesture>(), isEmpty);
+  });
+
+  test('pinching in emits a scale below 1', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 300, 200);
+    await pinch(h, -6, 5);
+
+    expect(h.of<ZoomGesture>().last.scale, lessThan(1.0));
+  });
+
+  test('a locked scroll never becomes a zoom', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);   // lock into scroll
+    h.move(2, 140, 260);
+    await h.advance(16);
+    h.move(1, 40, 260);    // now spread far apart
+    h.move(2, 240, 260);
+    await h.advance(16);
+
+    expect(h.of<ZoomGesture>(), isEmpty);
+  });
+
+  test('lifting from a scroll emits a fling', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);
+    h.move(2, 140, 260);
+    await h.advance(16);
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    expect(h.of<FlingGesture>().single.vy, greaterThan(0));
+  });
+
+  test('lifting from a zoom emits the end phase', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 300, 200);
+    await pinch(h, 6, 5);
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    expect(h.of<ZoomGesture>().last.phase, ZoomPhase.end);
+  });
+
+  test('a quick two-finger tap emits a right click', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    await h.advance(100);
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    expect(h.of<ClickGesture>().single.button, 'right');
+  });
 }

@@ -18,8 +18,23 @@ const int kLongPressMs = 500;
 /// Pressing again within this long after a tap lifts begins a drag at once.
 const int kDoubleTapDragMs = 300;
 
+/// Centroid travel that locks a two-finger session into scrolling.
+const double kScrollThreshold = 10.0;
+
+/// Change in mean contact spread that locks a two-finger session into zoom.
+const double kZoomThreshold = 16.0;
+
+/// Finger pixels → 1/120-notch scroll units.
+const double kScrollScale = 1.5;
+
+/// Multiplier turning the last scroll delta into fling velocity.
+const double kFlingBoost = 5.0;
+
+/// A two-finger press shorter than this, without movement, is a right click.
+const int kTwoFingerTapMaxMs = 350;
+
 /// What the current touch session has been resolved to.
-enum _Mode { idle, point, drag }
+enum _Mode { idle, point, drag, twoUndecided, scroll, zoom, spent }
 
 /// Recognises trackpad gestures from a stream of [Contact]s.
 ///
@@ -48,6 +63,35 @@ class TouchpadGestureRecognizer {
   Offset? _downPos;
   Duration? _lastTapLiftAt;
 
+  // ── Two-finger session state ───────────────────────────────────────────────
+  Duration? _twoDownAt;
+  Offset _twoStartCentroid = Offset.zero;
+  double _twoStartSpread = 0.0;
+  Offset _lastCentroid = Offset.zero;
+  double _lastSpread = 0.0;
+  double _lastScrollDx = 0.0;
+  double _lastScrollDy = 0.0;
+
+  Offset get _centroid {
+    if (_positions.isEmpty) return Offset.zero;
+    var sum = Offset.zero;
+    for (final p in _positions.values) {
+      sum += p;
+    }
+    return sum / _positions.length.toDouble();
+  }
+
+  /// Mean distance from the centroid — the pinch measure.
+  double get _spread {
+    if (_positions.length < 2) return 0.0;
+    final c = _centroid;
+    var total = 0.0;
+    for (final p in _positions.values) {
+      total += (p - c).distance;
+    }
+    return total / _positions.length;
+  }
+
   void _emit(GestureEvent e) => _controller.add(e);
 
   // ── Input ──────────────────────────────────────────────────────────────────
@@ -70,14 +114,33 @@ class TouchpadGestureRecognizer {
         _lastTapLiftAt = null;
         _mode = _Mode.point;
       }
+    } else if (_fingers == 2) {
+      _mode = _Mode.twoUndecided;
+      _twoDownAt = c.timestamp;
+      _twoStartCentroid = _centroid;
+      _twoStartSpread = _spread;
+      _lastCentroid = _twoStartCentroid;
+      _lastSpread = _twoStartSpread;
+      _lastScrollDx = 0.0;
+      _lastScrollDy = 0.0;
+      // Any pending single-finger movement or tap is void now.
+      _pendingDx = 0.0;
+      _pendingDy = 0.0;
+      _downPos = null;
     }
   }
 
   void pointerMove(Contact c) {
+    if (_mode == _Mode.spent) return;
+
     final prev = _positions[c.id];
     if (prev == null) return;
     _positions[c.id] = c.position;
 
+    if (_fingers == 2) {
+      _handleTwoFingerMove();
+      return;
+    }
     if (_fingers != 1) return;
 
     final down = _downPos;
@@ -94,18 +157,72 @@ class TouchpadGestureRecognizer {
     }
   }
 
-  void pointerUp(int id, Duration now) {
-    final wasOne = _fingers == 1;
-    _positions.remove(id);
-    if (_fingers != 0 || !wasOne) return;
+  void _handleTwoFingerMove() {
+    final centroid = _centroid;
+    final spread = _spread;
 
-    if (_mode == _Mode.drag) {
-      _emit(const DragGesture(DragPhase.end));
-      _lastTapLiftAt = null; // a drag ending is not a tap
-      _reset();
+    if (_mode == _Mode.twoUndecided) {
+      final travel = (centroid - _twoStartCentroid).distance;
+      final spreadChange = (spread - _twoStartSpread).abs();
+
+      final scrollScore = travel / kScrollThreshold;
+      final zoomScore = spreadChange / kZoomThreshold;
+
+      if (scrollScore < 1.0 && zoomScore < 1.0) return; // still undecided
+
+      // First threshold crossed wins; a tie goes to the larger overshoot.
+      if (zoomScore > scrollScore) {
+        _mode = _Mode.zoom;
+        _lastSpread = spread;
+        _emit(const ZoomGesture(ZoomPhase.start, 1.0));
+      } else {
+        _mode = _Mode.scroll;
+        _lastCentroid = centroid;
+      }
       return;
     }
 
+    if (_mode == _Mode.scroll) {
+      final dy = (centroid.dy - _lastCentroid.dy) * kScrollScale;
+      // Content follows the finger: swiping right moves content right, which
+      // is a leftward view scroll, so dx is negated.
+      final dx = -(centroid.dx - _lastCentroid.dx) * kScrollScale;
+      _lastCentroid = centroid;
+      if (dx.abs() > 0.1 || dy.abs() > 0.1) {
+        _lastScrollDx = dx;
+        _lastScrollDy = dy;
+        _emit(ScrollGesture(dx, dy));
+      }
+    } else if (_mode == _Mode.zoom) {
+      if (_lastSpread <= 0.0 || spread <= 0.0) return;
+      final ratio = spread / _lastSpread;
+      _lastSpread = spread;
+      if ((ratio - 1.0).abs() > 0.001) {
+        _emit(ZoomGesture(ZoomPhase.update, ratio));
+      }
+    }
+  }
+
+  void pointerUp(int id, Duration now) {
+    _positions.remove(id);
+    final m = _mode;
+
+    if (m == _Mode.twoUndecided || m == _Mode.scroll || m == _Mode.zoom) {
+      _finishTwoFingerSession(now);
+    } else if (m == _Mode.drag) {
+      if (_positions.isEmpty) {
+        _emit(const DragGesture(DragPhase.end));
+        _lastTapLiftAt = null; // a drag ending is not a tap
+        _reset();
+      }
+    } else if (m == _Mode.point) {
+      if (_positions.isEmpty) _finishTap(now);
+    } else if (m == _Mode.spent) {
+      if (_positions.isEmpty) _reset();
+    }
+  }
+
+  void _finishTap(Duration now) {
     final downAt = _downAt;
     if (downAt != null &&
         _downPos != null &&
@@ -116,9 +233,34 @@ class TouchpadGestureRecognizer {
     _reset();
   }
 
+  void _finishTwoFingerSession(Duration now) {
+    if (_mode == _Mode.scroll) {
+      // Amplify the last delta into a fling; the server decays it.
+      _emit(FlingGesture(
+        _lastScrollDx * kFlingBoost,
+        _lastScrollDy * kFlingBoost,
+      ));
+    } else if (_mode == _Mode.zoom) {
+      _emit(const ZoomGesture(ZoomPhase.end, 1.0));
+    } else if (_mode == _Mode.twoUndecided) {
+      final downAt = _twoDownAt;
+      if (downAt != null &&
+          (now - downAt).inMilliseconds < kTwoFingerTapMaxMs) {
+        _emit(const ClickGesture('right'));
+      }
+    }
+    _twoDownAt = null;
+    _lastScrollDx = 0.0;
+    _lastScrollDy = 0.0;
+    _downAt = null;
+    _downPos = null;
+    _mode = _positions.isEmpty ? _Mode.idle : _Mode.spent;
+  }
+
   /// A pointer was cancelled by the system — abandon the session cleanly.
   void cancel() {
     if (_mode == _Mode.drag) _emit(const DragGesture(DragPhase.end));
+    if (_mode == _Mode.zoom) _emit(const ZoomGesture(ZoomPhase.end, 1.0));
     _positions.clear();
     _reset();
   }
