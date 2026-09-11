@@ -9,11 +9,14 @@ import 'dart:io';
 /// All messages are UTF-8 JSON text frames:
 ///   {"type":"move",         "dx":<double>, "dy":<double>}
 ///   {"type":"click",        "button":"left"|"right"|"double"}
-///   {"type":"scroll",       "value":<double>}
-///   {"type":"scroll_fling", "velocity":<double>}
+///   {"type":"scroll",       "dx":<double>, "dy":<double>}
+///   {"type":"scroll_fling", "vx":<double>, "vy":<double>}
+///   {"type":"zoom",         "phase":"start"|"update"|"end", "scale":<double>}
 ///   {"type":"key",          "text":<String>}
 ///   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
-///                                    "volume_up"|"volume_down"|"mute"}
+///                                    "volume_up"|"volume_down"|"mute"|
+///                                    "app_prev"|"app_next"|"task_view"|
+///                                    "desktop_prev"|"desktop_next"}
 ///   {"type":"drag",         "state":"start"|"end"}
 ///
 /// Usage
