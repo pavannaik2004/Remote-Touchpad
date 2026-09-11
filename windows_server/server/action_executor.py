@@ -133,6 +133,10 @@ class ActionExecutor:
     def _tick(self) -> None:
         """Drain one frame of accumulated move/scroll with sub-unit precision."""
         # Watchdog: a client that vanished mid-pinch must not leave Ctrl held.
+        # Must stay outside the `with self._move_lock:` block below: zoom_end()
+        # acquires _zoom_lock, and release_all() takes _zoom_lock (via zoom_end())
+        # before _move_lock. Taking _move_lock first here would invert that lock
+        # order and risk deadlock.
         if self._zoom_active and (
             time.monotonic() - self._zoom_last_update
         ) > _ZOOM_IDLE_TIMEOUT:
@@ -249,11 +253,16 @@ class ActionExecutor:
         Ratios are incremental rather than cumulative so a dropped packet
         cannot cause drift.
         """
-        if scale <= 0.0:
+        if not (scale > 0.0):   # rejects <= 0.0 and NaN (all comparisons with NaN are False)
             return
         with self._zoom_lock:
             if not self._zoom_active:
                 self.zoom_start()
+                if not self._zoom_active:
+                    # zoom_start() failed to press Ctrl (logged there) — do not
+                    # emit wheel notches without the modifier held, or a failed
+                    # zoom silently turns into unwanted page scrolling.
+                    return
             self._zoom_last_update = time.monotonic()
             self._zoom_accum += math.log2(scale)
             try:
@@ -267,16 +276,23 @@ class ActionExecutor:
                 self._log.error("zoom_update(%r) failed: %s", scale, exc)
 
     def zoom_end(self) -> None:
-        """Release Ctrl. Safe to call when no zoom is active."""
+        """Release Ctrl. Safe to call when no zoom is active.
+
+        Only clears _zoom_active on a successful release. If the release
+        raises, Ctrl may still be physically held, so _zoom_active stays True
+        and _zoom_last_update stays stale — the watchdog's next tick (and any
+        later explicit zoom_end()/release_all() call) will retry the release
+        rather than silently giving up on a stuck Ctrl.
+        """
         with self._zoom_lock:
             if not self._zoom_active:
                 return
             try:
                 keyboard.release("ctrl")
+                self._zoom_active = False
             except Exception as exc:
                 self._log.error("zoom_end() failed: %s", exc)
             finally:
-                self._zoom_active = False
                 self._zoom_accum = 0.0
 
     # ── Keyboard ─────────────────────────────────────────────────────────────

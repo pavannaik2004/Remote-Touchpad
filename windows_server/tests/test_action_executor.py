@@ -4,6 +4,8 @@ Every test constructs the executor with start_loop=False so the 120 Hz
 background thread never runs, then drives one frame at a time with _tick().
 OS calls are monkeypatched at module level and recorded into lists.
 """
+import math
+
 import pytest
 
 from server import action_executor as ae
@@ -117,7 +119,14 @@ def test_zoom_emits_a_notch_once_the_step_threshold_is_crossed(ex, keys):
     assert ex.calls["scroll"] == []
 
     ex.zoom_update(2.0)          # log2 = 1.0, far past the 0.10 step
-    assert ex.calls["scroll"][0] == 120
+    # Accumulated log2 is ~1.0143 (0.0143 carried over from the 1.01 call);
+    # the while loop must emit one notch per full _ZOOM_STEP, not just one
+    # notch total — an if-based (single-notch) implementation would also
+    # produce a single 120 here and wrongly pass a weaker assertion.
+    accumulated = math.log2(1.01) + math.log2(2.0)
+    expected_notches = int(accumulated / ae._ZOOM_STEP)
+    assert expected_notches == 10
+    assert ex.calls["scroll"] == [120] * expected_notches
 
 
 def test_zoom_out_emits_negative_notches(ex, keys):
@@ -131,11 +140,103 @@ def test_zoom_update_without_start_still_presses_ctrl(ex, keys):
     assert ("press", "ctrl") in keys
 
 
+def test_zoom_accumulates_residue_across_subthreshold_updates(ex, keys):
+    """Several individually-sub-threshold ratios must still sum to a notch.
+
+    Each call contributes log2(1.01) ~= 0.0144, individually far below
+    _ZOOM_STEP (0.10). Six calls (~0.0862) must emit nothing; the residue
+    from those six must be carried into the seventh, which crosses the step
+    (~0.1005) and fires exactly one notch. This is what proves _zoom_accum
+    persists across calls instead of being discarded each time.
+    """
+    ex.zoom_start()
+    for _ in range(6):
+        ex.zoom_update(1.01)
+    assert ex.calls["scroll"] == []
+
+    ex.zoom_update(1.01)
+    assert ex.calls["scroll"] == [120]
+
+
 def test_zoom_ignores_nonpositive_scale(ex, keys):
     ex.zoom_start()
     ex.zoom_update(0.0)
     ex.zoom_update(-1.0)
     assert ex.calls["scroll"] == []
+
+
+def test_zoom_ignores_nan_scale(ex, keys):
+    """NaN must be rejected like any other non-positive scale.
+
+    scale <= 0.0 is False for NaN, so a naive guard lets it through:
+    math.log2(nan) returns nan without raising and poisons _zoom_accum
+    (every comparison against NaN is False), permanently silencing the
+    notch loops until the next start/end reset.
+    """
+    ex.zoom_start()
+    ex.zoom_update(float("nan"))
+    assert ex.calls["scroll"] == []
+    assert ex._zoom_accum == 0.0
+
+    # And the accumulator must still work normally afterwards.
+    ex.zoom_update(2.0)
+    assert ex.calls["scroll"] == [120] * 10
+
+
+def test_zoom_update_emits_nothing_when_ctrl_press_fails(ex, monkeypatch):
+    """If zoom_start() (called internally) fails to hold Ctrl, zoom_update
+    must not fall through into emitting plain (non-Ctrl) wheel notches —
+    that would silently turn a failed zoom into unwanted page scrolling.
+    """
+    class BrokenKeyboard:
+        @staticmethod
+        def press(k):
+            raise RuntimeError("boom")
+
+        @staticmethod
+        def release(k):
+            pass
+
+    monkeypatch.setattr(ae, "keyboard", BrokenKeyboard)
+
+    ex.zoom_update(2.0)
+    assert ex.calls["scroll"] == []
+    assert ex._zoom_active is False
+
+
+def test_zoom_end_retries_release_after_a_failed_attempt(ex, monkeypatch):
+    """A release() that raises must not be treated as done.
+
+    _zoom_active has to stay True after a failed release so that the
+    watchdog (or any later end-of-pinch call) retries — otherwise a single
+    transient failure strands Ctrl held forever, which is the exact
+    scenario this task exists to prevent.
+    """
+    events = []
+    attempts = {"count": 0}
+
+    class FlakyKeyboard:
+        @staticmethod
+        def press(k):
+            events.append(("press", k))
+
+        @staticmethod
+        def release(k):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise RuntimeError("boom")
+            events.append(("release", k))
+
+    monkeypatch.setattr(ae, "keyboard", FlakyKeyboard)
+
+    ex.zoom_start()
+    ex.zoom_end()   # release raises: must not be marked released
+    assert ex._zoom_active is True
+    assert events == [("press", "ctrl")]
+
+    ex.zoom_end()   # retry succeeds
+    assert ex._zoom_active is False
+    assert events == [("press", "ctrl"), ("release", "ctrl")]
 
 
 def test_watchdog_releases_ctrl_after_idle_timeout(ex, keys, monkeypatch):
