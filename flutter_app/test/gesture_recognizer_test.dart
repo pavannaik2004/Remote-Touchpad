@@ -218,4 +218,62 @@ void main() {
 
     expect(h.of<ClickGesture>().single.button, 'right');
   });
+
+  test('lifting from a scroll after a long pause does not fling', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);
+    h.move(2, 140, 260);
+    await h.advance(16); // scroll locked and emitted here
+
+    // Fingers stop moving and sit still — no pointerMove fires during a
+    // pause, so this only advances time.
+    await h.advance(kFlingMaxAgeMs + 20);
+
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    expect(h.of<FlingGesture>(), isEmpty);
+  });
+
+  test('a new finger touching down during spent does not start a new '
+      'session, but the glass still clears', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);
+    h.move(2, 140, 260);
+    await h.advance(16); // locked into scroll
+
+    final scrollCountBefore = h.of<ScrollGesture>().length;
+    expect(scrollCountBefore, greaterThan(0));
+
+    h.up(1); // one finger lifts; the other is still down -> mode is spent
+
+    // A new finger touches down while spent, and both remaining fingers move
+    // well past both thresholds. Nothing new should be recognised.
+    h.down(3, 300, 200);
+    h.move(2, 140, 400);
+    h.move(3, 300, 400);
+    await h.advance(16);
+
+    expect(h.of<ScrollGesture>().length, scrollCountBefore);
+    expect(h.of<ZoomGesture>(), isEmpty);
+
+    h.up(2);
+    h.up(3);
+    await h.advance(0);
+
+    // Now that the glass is fully clear, a fresh two-finger gesture must
+    // work normally again.
+    h.down(4, 100, 200);
+    h.down(5, 140, 200);
+    h.move(4, 100, 260);
+    h.move(5, 140, 260);
+    await h.advance(16);
+
+    expect(h.of<ScrollGesture>().length, greaterThan(scrollCountBefore));
+  });
 }

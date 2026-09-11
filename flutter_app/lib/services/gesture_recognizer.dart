@@ -33,6 +33,10 @@ const double kFlingBoost = 5.0;
 /// A two-finger press shorter than this, without movement, is a right click.
 const int kTwoFingerTapMaxMs = 350;
 
+/// A lift only flings if the last meaningful scroll delta happened within
+/// this many ms — otherwise the fingers had already stopped moving.
+const int kFlingMaxAgeMs = 80;
+
 /// What the current touch session has been resolved to.
 enum _Mode { idle, point, drag, twoUndecided, scroll, zoom, spent }
 
@@ -71,6 +75,7 @@ class TouchpadGestureRecognizer {
   double _lastSpread = 0.0;
   double _lastScrollDx = 0.0;
   double _lastScrollDy = 0.0;
+  Duration? _lastScrollAt;
 
   Offset get _centroid {
     if (_positions.isEmpty) return Offset.zero;
@@ -99,6 +104,11 @@ class TouchpadGestureRecognizer {
   void pointerDown(Contact c) {
     _positions[c.id] = c.position;
 
+    // A session already ended this glass-touch; keep bookkeeping correct
+    // (so the final lift still clears to idle) but start nothing new until
+    // every finger has lifted.
+    if (_mode == _Mode.spent) return;
+
     if (_fingers == 1) {
       _downAt = c.timestamp;
       _downPos = c.position;
@@ -123,6 +133,7 @@ class TouchpadGestureRecognizer {
       _lastSpread = _twoStartSpread;
       _lastScrollDx = 0.0;
       _lastScrollDy = 0.0;
+      _lastScrollAt = null;
       // Any pending single-finger movement or tap is void now.
       _pendingDx = 0.0;
       _pendingDy = 0.0;
@@ -138,7 +149,7 @@ class TouchpadGestureRecognizer {
     _positions[c.id] = c.position;
 
     if (_fingers == 2) {
-      _handleTwoFingerMove();
+      _handleTwoFingerMove(c.timestamp);
       return;
     }
     if (_fingers != 1) return;
@@ -157,7 +168,7 @@ class TouchpadGestureRecognizer {
     }
   }
 
-  void _handleTwoFingerMove() {
+  void _handleTwoFingerMove(Duration now) {
     final centroid = _centroid;
     final spread = _spread;
 
@@ -191,6 +202,7 @@ class TouchpadGestureRecognizer {
       if (dx.abs() > 0.1 || dy.abs() > 0.1) {
         _lastScrollDx = dx;
         _lastScrollDy = dy;
+        _lastScrollAt = now;
         _emit(ScrollGesture(dx, dy));
       }
     } else if (_mode == _Mode.zoom) {
@@ -235,11 +247,17 @@ class TouchpadGestureRecognizer {
 
   void _finishTwoFingerSession(Duration now) {
     if (_mode == _Mode.scroll) {
-      // Amplify the last delta into a fling; the server decays it.
-      _emit(FlingGesture(
-        _lastScrollDx * kFlingBoost,
-        _lastScrollDy * kFlingBoost,
-      ));
+      // Amplify the last delta into a fling; the server decays it. Only if
+      // that delta is recent — a pause before lift means the fingers had
+      // already stopped moving, and no pointerMove fires while still, so a
+      // stale delta here would otherwise fling motion that never happened.
+      final at = _lastScrollAt;
+      if (at != null && (now - at).inMilliseconds <= kFlingMaxAgeMs) {
+        _emit(FlingGesture(
+          _lastScrollDx * kFlingBoost,
+          _lastScrollDy * kFlingBoost,
+        ));
+      }
     } else if (_mode == _Mode.zoom) {
       _emit(const ZoomGesture(ZoomPhase.end, 1.0));
     } else if (_mode == _Mode.twoUndecided) {
@@ -252,6 +270,7 @@ class TouchpadGestureRecognizer {
     _twoDownAt = null;
     _lastScrollDx = 0.0;
     _lastScrollDy = 0.0;
+    _lastScrollAt = null;
     _downAt = null;
     _downPos = null;
     _mode = _positions.isEmpty ? _Mode.idle : _Mode.spent;
