@@ -276,4 +276,129 @@ void main() {
 
     expect(h.of<ScrollGesture>().length, greaterThan(scrollCountBefore));
   });
+
+  /// Puts [n] fingers down in a row at y=200.
+  void putDown(Harness h, int n) {
+    for (var i = 0; i < n; i++) {
+      h.down(i + 1, 100.0 + i * 40, 200);
+    }
+  }
+
+  /// Moves [n] fingers by the same offset.
+  void shift(Harness h, int n, double dx, double dy) {
+    for (var i = 0; i < n; i++) {
+      h.move(i + 1, 100.0 + i * 40 + dx, 200 + dy);
+    }
+  }
+
+  test('three fingers swiping up opens task view', () async {
+    final h = Harness();
+    putDown(h, 3);
+    shift(h, 3, 0, -(kSwipeThreshold + 10));
+    await h.advance(16);
+
+    final s = h.of<SwipeGesture>().single;
+    expect(s.fingers, 3);
+    expect(s.direction, SwipeDirection.up);
+  });
+
+  test('three-finger swipe fires only once per session', () async {
+    final h = Harness();
+    putDown(h, 3);
+    shift(h, 3, 0, -(kSwipeThreshold + 10));
+    await h.advance(16);
+    shift(h, 3, 0, -(kSwipeThreshold * 4));
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>().length, 1);
+  });
+
+  test('three fingers swiping right switches to the next app', () async {
+    final h = Harness();
+    putDown(h, 3);
+    shift(h, 3, kSwipeThreshold + 10, 0);
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>().single.direction, SwipeDirection.right);
+  });
+
+  test('three fingers held still then moved becomes a drag', () async {
+    final h = Harness();
+    putDown(h, 3);
+    await h.advance(kThreeHoldMs + 20);
+
+    expect(h.of<DragGesture>().single.phase, DragPhase.start);
+
+    shift(h, 3, 20, 0);
+    await h.advance(16);
+    expect(h.of<MoveGesture>(), isNotEmpty);
+
+    h.up(1);
+    await h.advance(0);
+    expect(h.of<DragGesture>().last.phase, DragPhase.end);
+  });
+
+  test('four fingers swiping right switches virtual desktop', () async {
+    final h = Harness();
+    putDown(h, 4);
+    shift(h, 4, kSwipeThreshold + 10, 0);
+    await h.advance(16);
+
+    final s = h.of<SwipeGesture>().single;
+    expect(s.fingers, 4);
+    expect(s.direction, SwipeDirection.right);
+  });
+
+  test('four fingers swiping up is a distinct vertical gesture', () async {
+    final h = Harness();
+    putDown(h, 4);
+    shift(h, 4, 0, -(kSwipeThreshold + 10));
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>().single.direction, SwipeDirection.up);
+  });
+
+  test('an incidental third finger during an active scroll supersedes it '
+      'instead of resuming the scroll after it lifts', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);
+    h.move(2, 140, 260);
+    await h.advance(16); // locked into scroll
+
+    final scrollCountBefore = h.of<ScrollGesture>().length;
+    expect(scrollCountBefore, greaterThan(0));
+
+    // A third (palm) finger touches down while the original two are still
+    // down and mid-scroll, then lifts again without ever moving.
+    h.down(3, 300, 200);
+    h.up(3);
+    await h.advance(0);
+
+    // The original two fingers are still down and keep moving. If the
+    // session had resumed as a scroll, this would emit more ScrollGesture
+    // events; instead the third touch-down superseded it into a
+    // multi-finger session that lift then marked spent.
+    h.move(1, 100, 400);
+    h.move(2, 140, 400);
+    await h.advance(16);
+
+    expect(h.of<ScrollGesture>().length, scrollCountBefore);
+    expect(h.of<SwipeGesture>(), isEmpty);
+    expect(h.of<DragGesture>(), isEmpty);
+
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    // Glass is fully clear again; a fresh two-finger gesture works normally.
+    h.down(4, 100, 200);
+    h.down(5, 140, 200);
+    h.move(4, 100, 260);
+    h.move(5, 140, 260);
+    await h.advance(16);
+
+    expect(h.of<ScrollGesture>().length, greaterThan(scrollCountBefore));
+  });
 }

@@ -37,8 +37,17 @@ const int kTwoFingerTapMaxMs = 350;
 /// this many ms — otherwise the fingers had already stopped moving.
 const int kFlingMaxAgeMs = 80;
 
+/// Centroid travel that triggers a multi-finger swipe.
+const double kSwipeThreshold = 22.0;
+
+/// Three fingers still down this long without swiping become a drag.
+const int kThreeHoldMs = 300;
+
 /// What the current touch session has been resolved to.
-enum _Mode { idle, point, drag, twoUndecided, scroll, zoom, spent }
+enum _Mode {
+  idle, point, drag, twoUndecided, scroll, zoom, spent,
+  multiUndecided, swipe, drag3,
+}
 
 /// Recognises trackpad gestures from a stream of [Contact]s.
 ///
@@ -76,6 +85,11 @@ class TouchpadGestureRecognizer {
   double _lastScrollDx = 0.0;
   double _lastScrollDy = 0.0;
   Duration? _lastScrollAt;
+
+  // ── Three/four-finger session state ────────────────────────────────────────
+  int _multiFingers = 0;
+  Duration? _multiDownAt;
+  Offset _multiStartCentroid = Offset.zero;
 
   Offset get _centroid {
     if (_positions.isEmpty) return Offset.zero;
@@ -138,6 +152,15 @@ class TouchpadGestureRecognizer {
       _pendingDx = 0.0;
       _pendingDy = 0.0;
       _downPos = null;
+    } else if (_fingers >= 3) {
+      _mode = _Mode.multiUndecided;
+      _multiFingers = _fingers;
+      _multiDownAt = c.timestamp;
+      _multiStartCentroid = _centroid;
+      _lastCentroid = _multiStartCentroid;
+      _pendingDx = 0.0;
+      _pendingDy = 0.0;
+      _downPos = null;
     }
   }
 
@@ -148,6 +171,10 @@ class TouchpadGestureRecognizer {
     if (prev == null) return;
     _positions[c.id] = c.position;
 
+    if (_fingers >= 3) {
+      _handleMultiFingerMove();
+      return;
+    }
     if (_fingers == 2) {
       _handleTwoFingerMove(c.timestamp);
       return;
@@ -215,12 +242,44 @@ class TouchpadGestureRecognizer {
     }
   }
 
+  void _handleMultiFingerMove() {
+    final centroid = _centroid;
+
+    if (_mode == _Mode.multiUndecided) {
+      final delta = centroid - _multiStartCentroid;
+      if (delta.distance <= kSwipeThreshold) return;
+
+      _mode = _Mode.swipe;
+      final horizontal = delta.dx.abs() > delta.dy.abs();
+      final direction = horizontal
+          ? (delta.dx > 0 ? SwipeDirection.right : SwipeDirection.left)
+          : (delta.dy > 0 ? SwipeDirection.down : SwipeDirection.up);
+      _emit(SwipeGesture(_multiFingers, direction));
+      return;
+    }
+
+    if (_mode == _Mode.drag3) {
+      final dx = (centroid.dx - _lastCentroid.dx) * sensitivity;
+      final dy = (centroid.dy - _lastCentroid.dy) * sensitivity;
+      _lastCentroid = centroid;
+      if (dx.abs() > 0.1 || dy.abs() > 0.1) {
+        _pendingDx += dx;
+        _pendingDy += dy;
+      }
+    }
+    // _Mode.swipe: already fired for this session; ignore further movement.
+  }
+
   void pointerUp(int id, Duration now) {
     _positions.remove(id);
     final m = _mode;
 
     if (m == _Mode.twoUndecided || m == _Mode.scroll || m == _Mode.zoom) {
       _finishTwoFingerSession(now);
+    } else if (m == _Mode.multiUndecided ||
+        m == _Mode.swipe ||
+        m == _Mode.drag3) {
+      _finishMultiFingerSession();
     } else if (m == _Mode.drag) {
       if (_positions.isEmpty) {
         _emit(const DragGesture(DragPhase.end));
@@ -276,10 +335,22 @@ class TouchpadGestureRecognizer {
     _mode = _positions.isEmpty ? _Mode.idle : _Mode.spent;
   }
 
+  void _finishMultiFingerSession() {
+    if (_mode == _Mode.drag3) _emit(const DragGesture(DragPhase.end));
+    _multiFingers = 0;
+    _multiDownAt = null;
+    _pendingDx = 0.0;
+    _pendingDy = 0.0;
+    _downAt = null;
+    _downPos = null;
+    _mode = _positions.isEmpty ? _Mode.idle : _Mode.spent;
+  }
+
   /// A pointer was cancelled by the system — abandon the session cleanly.
   void cancel() {
     if (_mode == _Mode.drag) _emit(const DragGesture(DragPhase.end));
     if (_mode == _Mode.zoom) _emit(const ZoomGesture(ZoomPhase.end, 1.0));
+    if (_mode == _Mode.drag3) _emit(const DragGesture(DragPhase.end));
     _positions.clear();
     _reset();
   }
@@ -296,6 +367,16 @@ class TouchpadGestureRecognizer {
         _downPos != null &&
         (now - downAt).inMilliseconds >= kLongPressMs) {
       _mode = _Mode.drag;
+      _emit(const DragGesture(DragPhase.start));
+    }
+
+    final multiDownAt = _multiDownAt;
+    if (_mode == _Mode.multiUndecided &&
+        _multiFingers == 3 &&
+        multiDownAt != null &&
+        (now - multiDownAt).inMilliseconds >= kThreeHoldMs) {
+      _mode = _Mode.drag3;
+      _lastCentroid = _centroid;
       _emit(const DragGesture(DragPhase.start));
     }
 
