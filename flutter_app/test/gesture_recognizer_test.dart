@@ -358,8 +358,13 @@ void main() {
     expect(h.of<SwipeGesture>().single.direction, SwipeDirection.up);
   });
 
-  test('an incidental third finger during an active scroll supersedes it '
-      'instead of resuming the scroll after it lifts', () async {
+  test('an incidental third finger that taps and lifts during an active '
+      'scroll supersedes it instead of resuming the scroll afterwards',
+      () async {
+    // Covers the tap-and-lift case: the palm never overlaps the real
+    // fingers' continued movement. The lingering-palm case, where the palm
+    // stays down while the real fingers keep moving, is covered separately
+    // below ('a lingering palm during an active scroll ...').
     final h = Harness();
     h.down(1, 100, 200);
     h.down(2, 140, 200);
@@ -371,15 +376,17 @@ void main() {
     expect(scrollCountBefore, greaterThan(0));
 
     // A third (palm) finger touches down while the original two are still
-    // down and mid-scroll, then lifts again without ever moving.
+    // down and mid-scroll, then lifts again without ever moving. The
+    // touch-down itself cleanly finishes the resolved scroll session
+    // (marking it spent) rather than reinterpreting the touch as a new
+    // multi-finger gesture.
     h.down(3, 300, 200);
     h.up(3);
     await h.advance(0);
 
     // The original two fingers are still down and keep moving. If the
     // session had resumed as a scroll, this would emit more ScrollGesture
-    // events; instead the third touch-down superseded it into a
-    // multi-finger session that lift then marked spent.
+    // events; instead it stays spent until the whole glass clears.
     h.move(1, 100, 400);
     h.move(2, 140, 400);
     await h.advance(16);
@@ -400,5 +407,138 @@ void main() {
     await h.advance(16);
 
     expect(h.of<ScrollGesture>().length, greaterThan(scrollCountBefore));
+  });
+
+  test('a lingering palm during an active scroll does not let the real '
+      'fingers fire a spurious swipe', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 140, 200);
+    h.move(1, 100, 260);
+    h.move(2, 140, 260);
+    await h.advance(16); // locked into scroll
+
+    final scrollCountBefore = h.of<ScrollGesture>().length;
+    expect(scrollCountBefore, greaterThan(0));
+
+    // A third (palm) finger lands and stays down — it does not lift —
+    // while the original two fingers keep moving well past kSwipeThreshold.
+    // Under the old behaviour this routed their motion through a 3-point
+    // centroid in _handleMultiFingerMove, which could itself cross
+    // kSwipeThreshold and fire a spurious swipe mid-scroll. The fix ends
+    // the scroll cleanly (mode -> spent) right when the palm lands, so the
+    // real fingers' subsequent moves are ignored outright.
+    h.down(3, 300, 200);
+    h.move(1, 100, 260 + kSwipeThreshold + 20);
+    h.move(2, 140, 260 + kSwipeThreshold + 20);
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>(), isEmpty);
+    expect(h.of<ScrollGesture>().length, scrollCountBefore);
+  });
+
+  test('a 4th finger landing during an active three-finger drag ends it '
+      'with exactly one start and one end', () async {
+    final h = Harness();
+    putDown(h, 3);
+    await h.advance(kThreeHoldMs + 20); // promotes to drag3
+
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.start).length,
+      1,
+    );
+
+    h.down(4, 100.0 + 3 * 40, 200); // 4th finger lands mid-drag
+    await h.advance(0);
+
+    h.up(1);
+    h.up(2);
+    h.up(3);
+    h.up(4);
+    await h.advance(0);
+
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.start).length,
+      1,
+    );
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.end).length,
+      1,
+    );
+  });
+
+  test('a 2nd finger landing during an active one-finger drag ends it with '
+      'exactly one start and one end', () async {
+    final h = Harness();
+    h.down(1, 100, 100);
+    await h.advance(kLongPressMs + 20); // promotes to drag
+
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.start).length,
+      1,
+    );
+
+    h.down(2, 140, 100); // 2nd finger lands mid-drag
+    await h.advance(0);
+
+    h.up(1);
+    h.up(2);
+    await h.advance(0);
+
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.start).length,
+      1,
+    );
+    expect(
+      h.of<DragGesture>().where((d) => d.phase == DragPhase.end).length,
+      1,
+    );
+  });
+
+  test('a 3rd finger landing during an active zoom ends it with '
+      'ZoomPhase.end', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 300, 200);
+    await pinch(h, 6, 5); // locks into zoom
+
+    expect(h.of<ZoomGesture>().first.phase, ZoomPhase.start);
+
+    h.down(3, 500, 200); // 3rd finger lands mid-zoom
+    await h.advance(0);
+
+    expect(h.of<ZoomGesture>().last.phase, ZoomPhase.end);
+  });
+
+  test('a staggered 4-finger landing swipes with the correct finger count',
+      () async {
+    final h = Harness();
+    putDown(h, 3); // 3 fingers down, no movement yet
+    h.down(4, 100.0 + 3 * 40, 200); // 4th lands before any threshold crossing
+    shift(h, 4, kSwipeThreshold + 10, 0);
+    await h.advance(16);
+
+    final s = h.of<SwipeGesture>().single;
+    expect(s.fingers, 4);
+  });
+
+  test('a 4th finger landing after a 3-finger swipe already resolved does '
+      'not fire a second swipe', () async {
+    final h = Harness();
+    putDown(h, 3);
+    shift(h, 3, kSwipeThreshold + 10, 0); // resolves into a 3-finger swipe
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>().length, 1);
+    expect(h.of<SwipeGesture>().single.fingers, 3);
+
+    h.down(4, 100.0 + 3 * 40, 200); // 4th finger lands after the swipe fired
+    await h.advance(0);
+
+    // Further movement of all 4 fingers must not fire a second swipe.
+    shift(h, 4, kSwipeThreshold * 4, 0);
+    await h.advance(16);
+
+    expect(h.of<SwipeGesture>().length, 1);
   });
 }

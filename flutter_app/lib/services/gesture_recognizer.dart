@@ -123,6 +123,25 @@ class TouchpadGestureRecognizer {
     // every finger has lifted.
     if (_mode == _Mode.spent) return;
 
+    // A new finger landing while the current session has already RESOLVED
+    // — and so may have already emitted a START event (drag, scroll, zoom,
+    // swipe, drag3) — must not silently reinterpret the touch as a new
+    // gesture. Doing so would overwrite _mode with no matching END ever
+    // emitted for the one that just got clobbered (e.g. a left button that
+    // stays held on the server). Finish the resolved session cleanly
+    // instead, which also freezes the glass (mode -> spent) until every
+    // finger lifts. Unresolved modes (idle, point, twoUndecided,
+    // multiUndecided) have emitted nothing yet, so it is safe to keep
+    // (re)initialising them below for the new finger count.
+    if (_mode == _Mode.drag ||
+        _mode == _Mode.scroll ||
+        _mode == _Mode.zoom ||
+        _mode == _Mode.swipe ||
+        _mode == _Mode.drag3) {
+      _finishResolvedSession(c.timestamp);
+      return;
+    }
+
     if (_fingers == 1) {
       _downAt = c.timestamp;
       _downPos = c.position;
@@ -153,11 +172,22 @@ class TouchpadGestureRecognizer {
       _pendingDy = 0.0;
       _downPos = null;
     } else if (_fingers >= 3) {
-      _mode = _Mode.multiUndecided;
-      _multiFingers = _fingers;
-      _multiDownAt = c.timestamp;
-      _multiStartCentroid = _centroid;
-      _lastCentroid = _multiStartCentroid;
+      if (_mode == _Mode.multiUndecided) {
+        // A finger added before the gesture resolved — e.g. a staggered
+        // 4-finger landing. Update the finger count and re-baseline the
+        // centroid so the swipe direction/threshold reflect all fingers
+        // now down, but keep the original down-time so the hold-to-drag
+        // timer stays honest across the staggered landing.
+        _multiFingers = _fingers;
+        _multiStartCentroid = _centroid;
+        _lastCentroid = _multiStartCentroid;
+      } else {
+        _mode = _Mode.multiUndecided;
+        _multiFingers = _fingers;
+        _multiDownAt = c.timestamp;
+        _multiStartCentroid = _centroid;
+        _lastCentroid = _multiStartCentroid;
+      }
       _pendingDx = 0.0;
       _pendingDy = 0.0;
       _downPos = null;
@@ -282,8 +312,7 @@ class TouchpadGestureRecognizer {
       _finishMultiFingerSession();
     } else if (m == _Mode.drag) {
       if (_positions.isEmpty) {
-        _emit(const DragGesture(DragPhase.end));
-        _lastTapLiftAt = null; // a drag ending is not a tap
+        _endDrag();
         _reset();
       }
     } else if (m == _Mode.point) {
@@ -291,6 +320,11 @@ class TouchpadGestureRecognizer {
     } else if (m == _Mode.spent) {
       if (_positions.isEmpty) _reset();
     }
+  }
+
+  void _endDrag() {
+    _emit(const DragGesture(DragPhase.end));
+    _lastTapLiftAt = null; // a drag ending is not a tap
   }
 
   void _finishTap(Duration now) {
@@ -344,6 +378,28 @@ class TouchpadGestureRecognizer {
     _downAt = null;
     _downPos = null;
     _mode = _positions.isEmpty ? _Mode.idle : _Mode.spent;
+  }
+
+  /// A new finger landed on top of an already-RESOLVED session (one that
+  /// may have already emitted a START event). Ends it cleanly — with
+  /// whatever END event it owes — rather than letting `pointerDown`
+  /// silently reinterpret the touch and orphan that START. Reuses the
+  /// existing two-finger/multi-finger finishers, which already set
+  /// `_mode` to `spent` (since `_positions` is never empty here — the new
+  /// finger is still down) and clear the relevant session state.
+  void _finishResolvedSession(Duration now) {
+    if (_mode == _Mode.drag) {
+      _endDrag();
+      _downAt = null;
+      _downPos = null;
+      _pendingDx = 0.0;
+      _pendingDy = 0.0;
+      _mode = _Mode.spent;
+    } else if (_mode == _Mode.scroll || _mode == _Mode.zoom) {
+      _finishTwoFingerSession(now);
+    } else if (_mode == _Mode.swipe || _mode == _Mode.drag3) {
+      _finishMultiFingerSession();
+    }
   }
 
   /// A pointer was cancelled by the system — abandon the session cleanly.
