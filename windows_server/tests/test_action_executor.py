@@ -262,3 +262,157 @@ def test_release_all_releases_ctrl_and_ends_drag(ex, keys, monkeypatch):
     assert ("release", "ctrl") in keys
     assert ups == [1]
     assert ex._dragging is False
+
+
+def test_zoom_watchdog_throttles_logging_when_release_fails_persistently(
+    ex, monkeypatch
+):
+    """When keyboard.release() fails persistently, the watchdog retries every
+    tick (unbounded), but logs only once per stuck episode.
+
+    This prevents the log from being spammed at 120 Hz, which would freeze
+    the GUI's Tk log widget.
+    """
+    # Record log calls
+    logs = {"warnings": [], "errors": []}
+
+    class LogRecorder:
+        def warning(self, msg, *args):
+            logs["warnings"].append((msg, args))
+
+        def error(self, msg, *args):
+            logs["errors"].append((msg, args))
+
+        def info(self, msg, *args):
+            pass
+
+        def debug(self, msg, *args):
+            pass
+
+    # Keyboard that always fails to release
+    release_attempts = {"count": 0}
+
+    class AlwaysFailKeyboard:
+        @staticmethod
+        def press(k):
+            pass
+
+        @staticmethod
+        def release(k):
+            release_attempts["count"] += 1
+            raise RuntimeError("release failed")
+
+    # Time control: start at 1000.0, will advance past the timeout
+    now = [1000.0]
+
+    monkeypatch.setattr(ex, "_log", LogRecorder())
+    monkeypatch.setattr(ae, "keyboard", AlwaysFailKeyboard)
+    monkeypatch.setattr(ae.time, "monotonic", lambda: now[0])
+
+    # Start zoom
+    ex.zoom_start()
+    assert release_attempts["count"] == 0
+
+    # Advance time past idle timeout and tick 50 times
+    now[0] += ae._ZOOM_IDLE_TIMEOUT + 0.1
+    for _ in range(50):
+        ex._tick()
+
+    # The release must have been retried on every tick (unbounded retry)
+    assert release_attempts["count"] == 50
+
+    # But the warning/error must have been logged only once each
+    assert len(logs["warnings"]) == 1
+    assert len(logs["errors"]) == 1
+    assert "Zoom idle past" in logs["warnings"][0][0]
+    assert "zoom_end() failed" in logs["errors"][0][0]
+    assert "release failed" in str(logs["errors"][0][1][0])
+
+
+def test_zoom_watchdog_re_arms_logging_after_successful_release(
+    ex, monkeypatch
+):
+    """After a stuck episode is logged and resolved, a new stuck episode
+    must log again (re-arming, not one-time silence).
+    """
+    logs = {"warnings": [], "errors": []}
+
+    class LogRecorder:
+        def warning(self, msg, *args):
+            logs["warnings"].append((msg, args))
+
+        def error(self, msg, *args):
+            logs["errors"].append((msg, args))
+
+        def info(self, msg, *args):
+            pass
+
+        def debug(self, msg, *args):
+            pass
+
+    release_attempts = {"count": 0}
+    fail_first_n = {"count": 0}
+
+    class EventuallySucceedsKeyboard:
+        @staticmethod
+        def press(k):
+            pass
+
+        @staticmethod
+        def release(k):
+            release_attempts["count"] += 1
+            fail_first_n["count"] += 1
+            # Fail the first 3 attempts, then succeed
+            if fail_first_n["count"] <= 3:
+                raise RuntimeError("release failed")
+
+    now = [1000.0]
+
+    monkeypatch.setattr(ex, "_log", LogRecorder())
+    monkeypatch.setattr(ae, "keyboard", EventuallySucceedsKeyboard)
+    monkeypatch.setattr(ae.time, "monotonic", lambda: now[0])
+
+    # First zoom: start and let it get stuck
+    ex.zoom_start()
+    now[0] += ae._ZOOM_IDLE_TIMEOUT + 0.1
+
+    # Tick until release succeeds (first 3 attempts fail, 4th succeeds)
+    for _ in range(5):
+        ex._tick()
+
+    # First stuck episode: should have logged warning and error once each
+    assert len(logs["warnings"]) == 1
+    assert len(logs["errors"]) == 1
+    assert release_attempts["count"] == 4  # 3 failures + 1 success
+
+    # Now start a fresh zoom and let it get stuck again
+    logs["warnings"].clear()
+    logs["errors"].clear()
+    fail_first_n["count"] = 0
+    release_attempts["count"] = 0
+
+    # Change keyboard to always fail for the second episode
+    class AlwaysFailKeyboard2:
+        @staticmethod
+        def press(k):
+            pass
+
+        @staticmethod
+        def release(k):
+            release_attempts["count"] += 1
+            raise RuntimeError("release failed again")
+
+    monkeypatch.setattr(ae, "keyboard", AlwaysFailKeyboard2)
+
+    # Start a fresh zoom (this should re-arm logging)
+    ex.zoom_start()
+    now[0] += ae._ZOOM_IDLE_TIMEOUT + 0.1
+
+    # Tick a few times
+    for _ in range(5):
+        ex._tick()
+
+    # Second stuck episode should log again (re-armed)
+    assert len(logs["warnings"]) == 1
+    assert len(logs["errors"]) == 1
+    assert release_attempts["count"] == 5

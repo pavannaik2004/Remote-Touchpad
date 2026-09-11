@@ -108,6 +108,7 @@ class ActionExecutor:
         self._zoom_active: bool = False
         self._zoom_accum: float = 0.0
         self._zoom_last_update: float = 0.0
+        self._zoom_logging_suppressed: bool = False
 
         self._move_lock = threading.Lock()
         self._loop_running = True
@@ -140,7 +141,8 @@ class ActionExecutor:
         if self._zoom_active and (
             time.monotonic() - self._zoom_last_update
         ) > _ZOOM_IDLE_TIMEOUT:
-            self._log.warning("Zoom idle past %.1fs — releasing Ctrl", _ZOOM_IDLE_TIMEOUT)
+            if not self._zoom_logging_suppressed:
+                self._log.warning("Zoom idle past %.1fs — releasing Ctrl", _ZOOM_IDLE_TIMEOUT)
             self.zoom_end()
 
         with self._move_lock:
@@ -240,6 +242,7 @@ class ActionExecutor:
             self._zoom_last_update = time.monotonic()
             if self._zoom_active:
                 return
+            self._zoom_logging_suppressed = False
             try:
                 keyboard.press("ctrl")
                 self._zoom_active = True
@@ -290,8 +293,11 @@ class ActionExecutor:
             try:
                 keyboard.release("ctrl")
                 self._zoom_active = False
+                self._zoom_logging_suppressed = False
             except Exception as exc:
-                self._log.error("zoom_end() failed: %s", exc)
+                if not self._zoom_logging_suppressed:
+                    self._log.error("zoom_end() failed: %s", exc)
+                self._zoom_logging_suppressed = True
             finally:
                 self._zoom_accum = 0.0
 
