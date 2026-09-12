@@ -25,6 +25,16 @@ import shutil
 import argparse
 from pathlib import Path
 
+# The banners below use box-drawing characters, and a stock Windows console is
+# cp1252 — printing them raises UnicodeEncodeError before any build work starts.
+# Switch the streams to UTF-8, falling back to replacement characters on the
+# consoles that still cannot render them.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def log(msg: str, color: str = "") -> None:
     """Print a colored log message."""

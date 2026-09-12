@@ -114,6 +114,7 @@ def main() -> None:
         log.critical("Is another instance already running on that port?")
     finally:
         broadcast.stop()
+        executor.release_all()
         executor.shutdown()
         log.info("Server exited.")
 

@@ -21,11 +21,14 @@ JSON frame format (Flutter → Server)
 --------------------------------------
   {"type":"move",         "dx":<float>,  "dy":<float>}
   {"type":"click",        "button":"left"|"right"|"double"}
-  {"type":"scroll",       "value":<float>}
-  {"type":"scroll_fling", "velocity":<float>}
+  {"type":"scroll",       "dx":<float>,  "dy":<float>}
+  {"type":"scroll_fling", "vx":<float>,  "vy":<float>}
+  {"type":"zoom",         "phase":"start"|"update"|"end", "scale":<float>}
   {"type":"key",          "text":<str>}
   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
-                                  "volume_up"|"volume_down"|"mute"}
+                                  "volume_up"|"volume_down"|"mute"|
+                                  "app_prev"|"app_next"|"task_view"|
+                                  "desktop_prev"|"desktop_next"}
   {"type":"drag",         "state":"start"|"end"}
 
 Performance notes
@@ -155,6 +158,8 @@ class WebSocketServer:
                 "Unexpected error in handler for %s: %s", addr, exc
             )
         finally:
+            # A client can vanish mid-drag or mid-pinch; release anything held.
+            self._parser.on_client_disconnected()
             self._log.info("Client disconnected: %s:%s", *addr)
 
 

@@ -23,6 +23,7 @@ The server receives control commands from the mobile Flutter app and executes mo
 - `build.py` - Build automation (exe and installer)
 - `installer.nsi` - NSIS installer script
 - `requirements.txt` - Python dependencies
+- `requirements-dev.txt` - Additional dependencies for running tests (pytest)
 
 ## Run From Source
 
@@ -43,6 +44,16 @@ The server receives control commands from the mobile Flutter app and executes mo
    ```bash
    python main.py
    ```
+
+## Running Tests
+
+Test dependencies (pytest) are kept out of `requirements.txt` so they are not
+bundled into the PyInstaller build. Install them separately:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -v
+```
 
 ## Build Artifacts
 

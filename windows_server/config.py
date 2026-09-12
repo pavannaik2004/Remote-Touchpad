@@ -12,7 +12,7 @@ BROADCAST_INTERVAL: float = 2.0     # seconds between each beacon
 
 # Movement engine
 # The ActionExecutor background loop runs at this rate; keep in sync with the
-# client-side Timer.periodic interval in websocket_service.dart (120 Hz).
+# client-side Timer.periodic interval in touchpad_screen.dart (120 Hz).
 MOVEMENT_HZ: int = 120
 
 # Mouse

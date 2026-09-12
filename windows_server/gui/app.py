@@ -734,6 +734,21 @@ class RemoteTouchpadApp(tk.Tk):
             self._manager.stop()
         if self._broadcast:
             self._broadcast.stop()
+        # _manager.stop() only schedules the asyncio loop to shut down via
+        # call_soon_threadsafe and returns immediately — the WebSocket close
+        # handshake (and the release_all() it triggers in _handle_connection's
+        # finally block) is a network round trip away on the server thread.
+        # If the process exits before that round trip completes (e.g. the GUI
+        # window closing right after this), a held Ctrl or mouse button never
+        # gets released. Release and shut down synchronously here so every
+        # stop path — manual Stop, and window close via _on_close — is safe.
+        if self._executor:
+            try:
+                self._executor.release_all()
+                self._executor.shutdown()
+            except Exception as exc:
+                self.log.error("Error releasing executor on stop: %s", exc)
+            self._executor = None
         self._running = False
         self._chip.set_running(False)
         self._badge.set_active(False)

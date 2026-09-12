@@ -9,11 +9,14 @@ Supported packet types
 ----------------------
   {"type":"move",         "dx":<float>,  "dy":<float>}
   {"type":"click",        "button":"left"|"right"|"double"}
-  {"type":"scroll",       "value":<float>}
-  {"type":"scroll_fling", "velocity":<float>}
+  {"type":"scroll",       "dx":<float>,  "dy":<float>}
+  {"type":"scroll_fling", "vx":<float>,  "vy":<float>}
+  {"type":"zoom",         "phase":"start"|"update"|"end", "scale":<float>}
   {"type":"key",          "text":<str>}
   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
-                                   "volume_up"|"volume_down"|"mute"}
+                                   "volume_up"|"volume_down"|"mute"|
+                                   "app_prev"|"app_next"|"task_view"|
+                                   "desktop_prev"|"desktop_next"}
   {"type":"drag",         "state":"start"|"end"}
 
 Design notes
@@ -47,6 +50,7 @@ class CommandParser:
             "click":        self._handle_click,
             "scroll":       self._handle_scroll,
             "scroll_fling": self._handle_scroll_fling,
+            "zoom":         self._handle_zoom,
             "key":          self._handle_key,
             "action":       self._handle_action,
             "drag":         self._handle_drag,
@@ -61,6 +65,11 @@ class CommandParser:
             "volume_up":   ex.volume_up,
             "volume_down": ex.volume_down,
             "mute":        ex.mute,
+            "app_prev":     ex.app_prev,
+            "app_next":     ex.app_next,
+            "task_view":    ex.task_view,
+            "desktop_prev": ex.desktop_prev,
+            "desktop_next": ex.desktop_next,
         }
 
         self._log.info(
@@ -93,6 +102,18 @@ class CommandParser:
         except Exception as exc:
             self._log.error("Unexpected parse error for %r: %s", packet, exc)
 
+    def on_client_disconnected(self) -> None:
+        """Release held inputs when a client goes away.
+
+        Called from the WebSocket handler's finally block. Without it, a
+        client dropping mid-drag or mid-pinch leaves the mouse button or
+        Ctrl held down indefinitely.
+        """
+        try:
+            self._executor.release_all()
+        except Exception as exc:
+            self._log.error("release_all() failed: %s", exc)
+
     # -- Private handlers ------------------------------------------------------
 
     def _handle_move(self, p: dict) -> None:
@@ -104,12 +125,30 @@ class CommandParser:
         self._executor.click(str(p["button"]))
 
     def _handle_scroll(self, p: dict) -> None:
-        """{"type":"scroll","value":<float>}  positive = scroll up"""
-        self._executor.scroll(float(p["value"]))
+        """{"type":"scroll","dx":<float>,"dy":<float>}
+
+        +dy scrolls the view up, +dx scrolls it right. Units are 1/120 notch.
+        """
+        self._executor.scroll(float(p["dx"]), float(p["dy"]))
 
     def _handle_scroll_fling(self, p: dict) -> None:
-        """{"type":"scroll_fling","velocity":<float>}  0.0 cancels fling"""
-        self._executor.scroll_fling(float(p["velocity"]))
+        """{"type":"scroll_fling","vx":<float>,"vy":<float>}  (0,0) cancels"""
+        self._executor.scroll_fling(float(p["vx"]), float(p["vy"]))
+
+    def _handle_zoom(self, p: dict) -> None:
+        """{"type":"zoom","phase":"start"|"update"|"end","scale":<float>}
+
+        `scale` is a per-tick ratio (d_now / d_prev), not cumulative.
+        """
+        phase = str(p.get("phase", "")).lower()
+        if phase == "start":
+            self._executor.zoom_start()
+        elif phase == "update":
+            self._executor.zoom_update(float(p["scale"]))
+        elif phase == "end":
+            self._executor.zoom_end()
+        else:
+            self._log.warning("Unknown zoom phase: %r", phase)
 
     def _handle_key(self, p: dict) -> None:
         """{"type":"key","text":<str>}"""

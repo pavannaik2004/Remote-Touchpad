@@ -199,8 +199,8 @@ class _GyroScreenState extends State<GyroScreen> {
 
         // Center scroll strip
         _ScrollStrip(
-          onScroll: (v) => _sendJson({'type': 'scroll', 'value': v}),
-          onFling: (v) => _sendJson({'type': 'scroll_fling', 'velocity': v}),
+          onScroll: (v) => _sendJson({'type': 'scroll', 'dx': 0.0, 'dy': v}),
+          onFling: (v) => _sendJson({'type': 'scroll_fling', 'vx': 0.0, 'vy': v}),
         ),
 
         // Right click
