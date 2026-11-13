@@ -51,6 +51,8 @@ dist/
 # PyInstaller build output
 windows_server/build/
 windows_server/dist/
+windows_server/trusted_devices.json
+windows_server/trusted_devices.json.tmp
 *.spec.bak
 
 # Environment & secrets
