@@ -35,6 +35,8 @@ dependencies:
   sensors_plus: ^5.0.0
   shared_preferences: ^2.3.0
   wakelock_plus: ^1.4.0
+  crypto: ^3.0.8
+  device_info_plus: ^13.3.0
 
 dev_dependencies:
   flutter_test:
