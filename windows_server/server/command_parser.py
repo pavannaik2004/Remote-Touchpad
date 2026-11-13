@@ -5,6 +5,11 @@
 CommandParser accepts pre-parsed JSON dicts (from ws_server.py)
 and dispatches each packet to the correct ActionExecutor method.
 
+Packets only reach this parser AFTER the connection has authenticated.
+The handshake frames (server→client "challenge"/"auth_ok"/"auth_fail",
+client→server "pair"/"hello") are handled by ws_server.py + server/auth.py
+and are documented there.
+
 Supported packet types
 ----------------------
   {"type":"move",         "dx":<float>,  "dy":<float>}

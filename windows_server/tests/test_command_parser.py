@@ -7,18 +7,7 @@ import pytest
 
 from server.action_executor import ActionExecutor
 from server.command_parser import CommandParser
-
-
-class FakeExecutor:
-    """Records every call as (name, args)."""
-
-    def __init__(self):
-        self.calls = []
-
-    def __getattr__(self, name):
-        def record(*args):
-            self.calls.append((name, args))
-        return record
+from tests.fakes import FakeExecutor
 
 
 @pytest.fixture
