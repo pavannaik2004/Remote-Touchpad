@@ -48,7 +48,10 @@ If you do not want to install, you can run `RemoteTouchpad.exe` directly.
 4. Connect by either:
 	- Scan/auto-discovery, or
 	- Enter the PC IP and port manually.
-5. After connection, use:
+5. The first time, the phone asks for a **6-digit PIN** — type the PIN shown in the Windows
+   app. The phone is remembered after that and reconnects on its own. Use **Forget devices**
+   in the Windows app to un-pair every phone.
+6. After connection, use:
 	- Touchpad gestures for mouse movement/clicks
 	- Keyboard input from phone to PC
 	- Gyro mode if enabled

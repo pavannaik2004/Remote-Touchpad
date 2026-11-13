@@ -55,7 +55,24 @@ Playwright-driven Chrome (`python docs/build_pdf.py`, `--list`, `--only <key>`).
 
 ### Wire protocol
 
-UTF-8 JSON text frames, phone → PC only (the server never replies on the WebSocket):
+UTF-8 JSON text frames in both directions. Every connection starts with a pairing handshake
+(`server/auth.py`, `ws_server._authenticate`); nothing is executed before it succeeds:
+
+```
+S→C {"type":"challenge","nonce":<hex32>,"server_name":<str>,"proto":2}
+C→S {"type":"pair","device_id":<str>,"device_name":<str>,"pin":"123456"}   // first time
+ or {"type":"hello","device_id":<str>,"device_name":<str>,"proof":<hex>}  // HMAC-SHA256(token, nonce)
+S→C {"type":"auth_ok","token":<hex64>}      // token only after "pair"
+ or {"type":"auth_fail","reason":"unknown_device"|"bad_pin"|"locked"|"bad_request"}  → close 4401
+```
+
+The first client frame must be `pair` or `hello`; anything else is `bad_request`. No frame within
+10 s → close 4408. 5 wrong PINs from one IP lock it for 60 s. The PIN (6 digits) rotates on every
+server start and after every successful pair. Both `make_proof` implementations (Python and Dart)
+pin the same test vector — change one and the other's test fails. `unknown_device` covers both
+"never paired" and "forgotten": the phone stops reconnecting and asks for the PIN.
+
+After `auth_ok`, phone → PC:
 
 ```
 {"type":"move","dx":<float>,"dy":<float>}
@@ -79,7 +96,7 @@ call `_position()` and `_size()` on every invocation, two extra Win32 round-trip
 dropped packet cannot cause drift. The server holds Ctrl down for the whole gesture and emits wheel
 notches from accumulated `log2(scale)`.
 
-Discovery is separate: the server broadcasts `REMOTE_TOUCHPAD:<ip>:<port>` as a plain UDP datagram to
+Discovery is separate: the server broadcasts `REMOTE_TOUCHPAD:<ip>:<port>:<hostname>` as a plain UDP datagram to
 the LAN broadcast address every 2 s on port 5001 (`server/broadcast.py`); the client listens on the
 same port (`services/udp_discovery_service.dart`) to populate its "nearby servers" list. Default
 WebSocket port is 5000, overridable from the GUI settings card.
@@ -96,6 +113,10 @@ Three concurrent contexts, deliberately separated:
    `WebSocketServerThread` is a thread-safe wrapper preserving the `.start()`/`.stop()` API of the
    older TCP `ConnectionManager`; `stop()` reaches into the loop via `call_soon_threadsafe`. Frame
    handling is synchronous — `CommandParser.parse_and_execute` must never block, or input stalls.
+   Each connection gets a `Session` (`server/session.py`) whose `send()`/`close()` are safe from
+   any thread; `WebSocketServerThread.disconnect_all()` is how the GUI kicks everyone. Only an
+   **authenticated** session's disconnect calls `on_client_disconnected()` — otherwise a stranger
+   could connect and drop to release a legitimate user's held drag or Ctrl.
 3. **MoveLoop thread** (`server/action_executor.py`) is the latency-critical piece. `move()` and
    `scroll()` only *accumulate* deltas under a lock; `_movement_loop` drives `_tick()` at
    `config.MOVEMENT_HZ`, which drains both axes, keeps sub-pixel/sub-tick remainders across ticks,
@@ -167,6 +188,12 @@ orphans a `DragGesture(start)` and leaves the left mouse button held down on the
 - Sensitivity is applied on **both** sides: `TouchpadScreen._sensitivity` scales deltas before send,
   `ActionExecutor.sensitivity` scales again on receive. They multiply.
 - `utils/windows_registry.py` toggles auto-start via `HKCU\...\CurrentVersion\Run`.
+- `windows_server/trusted_devices.json` — paired phones (`device_id` → token, name, timestamps),
+  next to `settings.json` (headless `main.py`: next to the script/exe). It holds secrets and is
+  git-ignored. The GUI's PIN label is **polled** every 500 ms because the PIN rotates on the
+  server thread. On the phone, `services/device_identity.dart` keeps the device id and one token
+  per `host:port` in shared_preferences; `WebSocketService.sendJson` drops packets until `auth_ok`
+  so the 120 Hz tick can't race a `move` ahead of `hello` on reconnect.
 
 ## Tests
 
