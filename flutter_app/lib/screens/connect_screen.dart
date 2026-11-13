@@ -7,10 +7,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/websocket_service.dart';
 import '../services/udp_discovery_service.dart';
 import '../theme.dart';
+import '../widgets/pin_dialog.dart';
 import 'touchpad_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
-  const ConnectScreen({super.key});
+  const ConnectScreen({super.key, this.initialError});
+
+  /// Shown under the Connect button on arrival, e.g. after the PC revoked
+  /// this phone.
+  final String? initialError;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -29,7 +34,7 @@ class _ConnectScreenState extends State<ConnectScreen>
   final _wsService = WebSocketService();
   final _udpService = UdpDiscoveryService();
 
-  final List<String> _discoveredIPs = [];
+  final List<DiscoveredServer> _discovered = [];
   bool _scanning =
       true; // true from the start so first frame shows "Looking for servers…"
   bool _connecting = false;
@@ -49,6 +54,7 @@ class _ConnectScreenState extends State<ConnectScreen>
     _pulseAnim = Tween<double>(begin: 0.4, end: 1.0).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
     );
+    _errorMessage = widget.initialError;
     _loadPrefs();
     _startScan();
   }
@@ -74,13 +80,13 @@ class _ConnectScreenState extends State<ConnectScreen>
   Future<void> _startScan() async {
     setState(() {
       _scanning = true;
-      _discoveredIPs.clear();
+      _discovered.clear();
     });
     _udpService.reset();
 
     // discover() now uses a proper listen() and closes after 5 s.
-    await for (final ip in _udpService.discover()) {
-      if (mounted) setState(() => _discoveredIPs.add(ip));
+    await for (final server in _udpService.discover()) {
+      if (mounted) setState(() => _discovered.add(server));
     }
 
     if (mounted) setState(() => _scanning = false);
@@ -109,27 +115,66 @@ class _ConnectScreenState extends State<ConnectScreen>
       _errorMessage = null;
     });
 
-    try {
-      await _wsService.connect(ip, port);
-      await _savePrefs(ip, port);
-      HapticFeedback.mediumImpact();
-      if (mounted) {
-        _udpService.stop();
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (_) =>
-                TouchpadScreen(wsService: _wsService, serverIp: ip),
-          ),
+    // First try the saved pairing token; if the PC doesn't know this phone,
+    // ask for the PIN and retry until it pairs, the user cancels, or the PC
+    // locks us out.
+    String? pin;
+    while (true) {
+      try {
+        await _wsService.connect(ip, port, pin: pin);
+        await _savePrefs(ip, port);
+        HapticFeedback.mediumImpact();
+        if (mounted) {
+          _udpService.stop();
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) =>
+                  TouchpadScreen(wsService: _wsService, serverIp: ip),
+            ),
+          );
+        }
+        return;
+      } on AuthException catch (e) {
+        final String? pinError;
+        switch (e.reason) {
+          case 'unknown_device':
+            pinError = null;
+          case 'bad_pin':
+            pinError = 'Wrong PIN — check the number on your PC';
+          case 'locked':
+            _connectFailed('Too many wrong attempts. Try again in a minute.');
+            return;
+          default:
+            _connectFailed('The PC refused the connection.');
+            return;
+        }
+        if (!mounted) return;
+        if (pinError != null) HapticFeedback.heavyImpact();
+        pin = await showPinDialog(
+          context,
+          error: pinError,
+          serverName: _wsService.serverName,
         );
+        if (pin == null) {
+          _connectFailed(null); // cancelled
+          return;
+        }
+      } catch (e) {
+        _connectFailed(
+          'Could not connect to $ip:$port\n${e.toString().split('\n').first}',
+        );
+        return;
       }
-    } catch (e) {
-      HapticFeedback.heavyImpact();
-      setState(() {
-        _connecting = false;
-        _errorMessage =
-            'Could not connect to $ip:$port\n${e.toString().split('\n').first}';
-      });
     }
+  }
+
+  void _connectFailed(String? message) {
+    if (message != null) HapticFeedback.heavyImpact();
+    if (!mounted) return;
+    setState(() {
+      _connecting = false;
+      _errorMessage = message;
+    });
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────────
@@ -167,18 +212,18 @@ class _ConnectScreenState extends State<ConnectScreen>
                   // Scan status row
                   _ScanRow(
                     scanning: _scanning,
-                    found: _discoveredIPs.isNotEmpty,
+                    found: _discovered.isNotEmpty,
                     pulseAnim: _pulseAnim,
                     onRescan: _startScan,
                   ),
                   const SizedBox(height: 12),
 
                   // Discovered IP chips
-                  if (_discoveredIPs.isNotEmpty) ...[
+                  if (_discovered.isNotEmpty) ...[
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
-                      children: _discoveredIPs.map(_buildChip).toList(),
+                      children: _discovered.map(_buildChip).toList(),
                     ),
                     const SizedBox(height: 20),
                   ],
@@ -270,10 +315,11 @@ class _ConnectScreenState extends State<ConnectScreen>
     );
   }
 
-  Widget _buildChip(String ip) {
+  Widget _buildChip(DiscoveredServer server) {
+    final ip = server.ip;
     return ActionChip(
       label: Text(
-        ip,
+        server.name == null ? ip : '${server.name}  ·  $ip',
         style: const TextStyle(color: Colors.white70, fontSize: 13),
       ),
       backgroundColor: AppTheme.card,
