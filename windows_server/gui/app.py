@@ -16,6 +16,7 @@ from typing import Optional
 import config
 from gui.log_handler import TkLogHandler
 from server.action_executor import ActionExecutor
+from server.auth import Authenticator, PinManager, TrustedDeviceStore
 from server.broadcast import BroadcastService
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServerThread
@@ -43,6 +44,7 @@ else:
     _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SETTINGS_FILE = os.path.join(_BASE_DIR, "settings.json")
+TRUSTED_FILE  = os.path.join(_BASE_DIR, "trusted_devices.json")
 
 # ── Material Design 3 – Dark colour tokens ────────────────────────────────────
 M3 = {
@@ -275,6 +277,12 @@ class RemoteTouchpadApp(tk.Tk):
         self._local_ip   = _get_local_ip()
         self._startup_enabled = is_startup_enabled()
 
+        # Pairing state outlives server restarts; the PIN rotates on each start.
+        self._trusted = TrustedDeviceStore(TRUSTED_FILE)
+        self._pins    = PinManager()
+        self._auth    = Authenticator(self._trusted, self._pins)
+        self._shown_pin = ""
+
         self._build_window()
         self._build_ui()
         self._attach_log_handler()
@@ -284,6 +292,8 @@ class RemoteTouchpadApp(tk.Tk):
         self.log.info("Default port: %d  |  Discovery UDP: %d",
                       self._settings["port"], config.BROADCAST_PORT)
         self.log.info("Settings file: %s", SETTINGS_FILE)
+        self.log.info("Trusted devices: %d (%s)", len(self._trusted.all()), TRUSTED_FILE)
+        self._poll_pin()
         
         # Log auto-start status
         auto_start_enabled = self._settings.get("auto_start", False)
@@ -423,7 +433,7 @@ class RemoteTouchpadApp(tk.Tk):
     # ─ IP card ────────────────────────────────────────────────────────────────
 
     def _build_ip_card(self, p) -> None:
-        card = Card(p, height=90, bg_color=M3["surface_container"])
+        card = Card(p, height=124, bg_color=M3["surface_container"])
         card.pack(fill=tk.X)
 
         inner = tk.Frame(card, bg=M3["surface_container"])
@@ -453,6 +463,21 @@ class RemoteTouchpadApp(tk.Tk):
                                    bg=M3["surface_container"],
                                    fg=M3["secondary"], font=FONT_PORT)
         self._port_lbl.pack(side=tk.LEFT)
+
+        # PIN row: the number a NEW phone must type once to pair.
+        pin_row = tk.Frame(left, bg=M3["surface_container"])
+        pin_row.pack(anchor=tk.W, pady=(6, 0))
+        tk.Label(pin_row, text="PIN ", bg=M3["surface_container"],
+                 fg=M3["on_surface_var"], font=("Segoe UI", 8, "bold")).pack(side=tk.LEFT)
+        self._pin_lbl = tk.Label(pin_row, text="", bg=M3["surface_container"],
+                                 fg=M3["primary"], font=FONT_PORT)
+        self._pin_lbl.pack(side=tk.LEFT, padx=(0, 16))
+        for text, cmd in (("New PIN", self._regen_pin),
+                          ("Forget devices", self._forget_devices)):
+            lnk = tk.Label(pin_row, text=text, bg=M3["surface_container"],
+                           fg=M3["secondary"], font=FONT_LABEL_S, cursor="hand2")
+            lnk.pack(side=tk.LEFT, padx=(0, 12))
+            lnk.bind("<Button-1>", lambda _e, c=cmd: c())
 
         # Copy button
         self._copy_c = tk.Canvas(inner, width=66, height=32,
@@ -673,7 +698,9 @@ class RemoteTouchpadApp(tk.Tk):
             self._executor = ActionExecutor()
             self._executor.sensitivity = round(self._sens_var.get(), 2)
             parser = CommandParser(self._executor)
-            self._manager = WebSocketServerThread(parser, host=config.HOST, port=port)
+            self._pins.regenerate()
+            self._manager = WebSocketServerThread(
+                parser, self._auth, host=config.HOST, port=port)
             self._broadcast = BroadcastService(server_ip=self._local_ip, server_port=port)
             self.log.info("Server components ready, starting threads...")
         except Exception as exc:
@@ -761,6 +788,34 @@ class RemoteTouchpadApp(tk.Tk):
         self.clipboard_clear()
         self.clipboard_append(text)
         self.log.info("Copied to clipboard: %s", text)
+
+    # ── Pairing ──────────────────────────────────────────────────────────────
+
+    def _poll_pin(self) -> None:
+        """Refresh the PIN label. The PIN rotates on the server thread after a
+        successful pairing, so it is polled here rather than pushed — Tk must
+        never be touched from another thread."""
+        pin = self._pins.pin
+        if pin != self._shown_pin:
+            self._shown_pin = pin
+            self._pin_lbl.configure(text=f"{pin[:3]} {pin[3:]}")
+        self.after(500, self._poll_pin)
+
+    def _regen_pin(self) -> None:
+        self._pins.regenerate()
+        self.log.info("New pairing PIN generated")
+
+    def _forget_devices(self) -> None:
+        if not messagebox.askyesno(
+            "Forget devices",
+            "Forget every paired phone?\n\n"
+            "Connected phones are disconnected and must enter the PIN again.",
+        ):
+            return
+        self._trusted.clear()
+        if self._manager and self._running:
+            self._manager.disconnect_all()
+        self.log.info("All trusted devices forgotten")
 
     def _clear_console(self) -> None:
         self._console.configure(state=tk.NORMAL)

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import socket
 import sys
 
@@ -37,6 +38,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import config
 from server.action_executor import ActionExecutor
+from server.auth import Authenticator, PinManager, TrustedDeviceStore
 from server.broadcast import BroadcastService
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServer
@@ -75,10 +77,18 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-async def _run_server(host: str, port: int, executor: ActionExecutor) -> None:
+def _trusted_file() -> str:
+    """trusted_devices.json lives next to the exe (frozen) or this script."""
+    base = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "trusted_devices.json")
+
+
+async def _run_server(host: str, port: int, executor: ActionExecutor,
+                      auth: Authenticator) -> None:
     """Async entry point: build the chain and run the WS server forever."""
     parser = CommandParser(executor)
-    server = WebSocketServer(parser, host=host, port=port)
+    server = WebSocketServer(parser, auth, host=host, port=port)
     await server.start()
 
 
@@ -87,12 +97,16 @@ def main() -> None:
     args = parse_args()
 
     local_ip = _get_local_ip()
+    pins = PinManager()
+    auth = Authenticator(TrustedDeviceStore(_trusted_file()), pins)
 
     log.info("=" * 50)
     log.info("  Remote Touchpad Server (WebSocket)  ")
     log.info("=" * 50)
     log.info("Local IP  : %s", local_ip)
     log.info("WS address: ws://%s:%d", local_ip, args.port)
+    log.info("PIN       : %s %s  (new phones enter this once to pair)",
+             pins.pin[:3], pins.pin[3:])
     log.info("Open your mobile app and tap 'Scan' or enter the IP above.")
     log.info("Press Ctrl+C to stop.")
 
@@ -106,7 +120,8 @@ def main() -> None:
     broadcast.start()
 
     try:
-        asyncio.run(_run_server(host=args.host, port=args.port, executor=executor))
+        asyncio.run(_run_server(host=args.host, port=args.port, executor=executor,
+                                auth=auth))
     except KeyboardInterrupt:
         log.info("Shutdown requested by user (Ctrl+C).")
     except OSError as exc:
