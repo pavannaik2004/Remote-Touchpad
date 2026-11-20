@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import winreg
 import logging
+import os
 import sys
 from pathlib import Path
 
@@ -20,14 +21,22 @@ STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "RemoteTouchpad"
 
 
-def _get_exe_path() -> str:
-    """Get the path to the executable."""
+def startup_command() -> str:
+    """The command line written to the Run key.
+
+    Always carries ``--minimized`` so a launch at sign-in starts hidden in
+    the tray. From source it runs ``main_gui.py`` with ``pythonw.exe`` (no
+    console window) when one sits beside the current interpreter.
+    """
     if getattr(sys, "frozen", False):
-        # Running as PyInstaller exe
-        return sys.executable
-    else:
-        # Running as script - should not happen in production but handle gracefully
-        return sys.executable
+        return f'"{sys.executable}" --minimized'
+    exe_dir = os.path.dirname(sys.executable)
+    pythonw = os.path.join(exe_dir, "pythonw.exe")
+    interpreter = pythonw if os.path.exists(pythonw) else sys.executable
+    script = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main_gui.py"
+    )
+    return f'"{interpreter}" "{script}" --minimized'
 
 
 def is_startup_enabled() -> bool:
@@ -57,12 +66,12 @@ def enable_startup() -> bool:
         True if successful, False otherwise.
     """
     try:
-        exe_path = _get_exe_path()
+        command = startup_command()
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_WRITE
         ) as key:
-            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, exe_path)
-        log.info("Enabled Windows startup: %s", exe_path)
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, command)
+        log.info("Enabled Windows startup: %s", command)
         return True
     except Exception as exc:
         log.error("Failed to enable startup: %s", exc)
