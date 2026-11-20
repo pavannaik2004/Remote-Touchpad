@@ -228,3 +228,45 @@ def test_store_file_is_json_with_records(store, tmp_path):
     store.add("d1", "A")
     data = json.loads((tmp_path / "trusted_devices.json").read_text())
     assert set(data["d1"]) == {"token", "name", "paired_at", "last_seen"}
+
+
+# ── Callbacks (GUI hooks) ─────────────────────────────────────────────────────
+
+def test_pin_on_change_fires_on_regenerate():
+    seen = []
+    p = PinManager(on_change=seen.append)
+    assert seen == []
+    new = p.regenerate()
+    assert seen == [new]
+
+
+def test_on_paired_fires_with_id_and_name(store, pins):
+    seen = []
+    a = Authenticator(store, pins, on_paired=lambda i, n: seen.append((i, n)))
+    a.handle({"type": "pair", "device_id": "d1", "device_name": "Pixel",
+              "pin": pins.pin}, NONCE, "1.2.3.4")
+    assert seen == [("d1", "Pixel")]
+
+
+def test_on_paired_not_fired_on_bad_pin(store, pins):
+    seen = []
+    a = Authenticator(store, pins, on_paired=lambda i, n: seen.append((i, n)))
+    a.handle({"type": "pair", "device_id": "d1", "device_name": "Pixel",
+              "pin": _wrong(pins.pin)}, NONCE, "1.2.3.4")
+    assert seen == []
+
+
+def test_raising_callback_does_not_break_pair(store, pins):
+    def boom(*_):
+        raise RuntimeError("ui exploded")
+    a = Authenticator(store, pins, on_paired=boom)
+    r = a.handle({"type": "pair", "device_id": "d1", "device_name": "Pixel",
+                  "pin": pins.pin}, NONCE, "1.2.3.4")
+    assert r.ok
+
+
+def test_raising_pin_callback_does_not_break_regenerate():
+    def boom(_):
+        raise RuntimeError("ui exploded")
+    p = PinManager(on_change=boom)
+    assert len(p.regenerate()) == 6

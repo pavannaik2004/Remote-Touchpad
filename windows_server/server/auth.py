@@ -55,13 +55,28 @@ def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _safe_call(fn: Optional[Callable[..., None]], *args) -> None:
+    """Invoke an observer callback; a broken observer must never break auth."""
+    if fn is None:
+        return
+    try:
+        fn(*args)
+    except Exception as exc:
+        get_logger("auth").error("callback %r failed: %s", fn, exc)
+
+
 # ── PIN manager ───────────────────────────────────────────────────────────────
 
 class PinManager:
     """Holds the current pairing PIN and a per-IP brute-force lockout table."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        on_change: Optional[Callable[[str], None]] = None,
+    ) -> None:
         self._clock = clock
+        self._on_change = on_change
         self._lock = threading.Lock()
         self._pin = self._new_pin()
         self._bad: dict[str, int] = {}
@@ -78,7 +93,9 @@ class PinManager:
     def regenerate(self) -> str:
         with self._lock:
             self._pin = self._new_pin()
-            return self._pin
+            pin = self._pin
+        _safe_call(self._on_change, pin)
+        return pin
 
     def check(self, ip: str, pin: str) -> PinCheck:
         with self._lock:
@@ -192,9 +209,15 @@ def _fail(reason: str) -> AuthResult:
 
 
 class Authenticator:
-    def __init__(self, store: TrustedDeviceStore, pins: PinManager) -> None:
+    def __init__(
+        self,
+        store: TrustedDeviceStore,
+        pins: PinManager,
+        on_paired: Optional[Callable[[str, str], None]] = None,
+    ) -> None:
         self._store = store
         self._pins = pins
+        self._on_paired = on_paired
         self._log = get_logger(self.__class__.__name__)
 
     def new_nonce(self) -> str:
@@ -233,6 +256,7 @@ class Authenticator:
             token = self._store.add(device_id, device_name)
             self._pins.regenerate()
             self._log.info("Paired new device '%s' from %s", device_name, ip)
+            _safe_call(self._on_paired, device_id, device_name)
             return AuthResult(
                 ok=True, reply={"type": "auth_ok", "token": token},
                 device_id=device_id, device_name=device_name,

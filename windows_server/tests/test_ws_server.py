@@ -24,13 +24,13 @@ def auth(tmp_path):
     )
 
 
-def run_with_server(auth, body):
+def run_with_server(auth, body, **kwargs):
     """Start a server, run `body(url, srv, executor)`, stop the server."""
     async def main():
         executor = FakeExecutor()
         srv = WebSocketServer(
             CommandParser(executor), auth, host="127.0.0.1", port=0,
-            server_name="TEST-PC",
+            server_name="TEST-PC", **kwargs,
         )
         task = asyncio.create_task(srv.start())
         for _ in range(200):
@@ -200,4 +200,56 @@ def test_disconnect_all_closes_authenticated_sessions(auth):
             srv.disconnect_all()
             with pytest.raises(ConnectionClosed):
                 await asyncio.wait_for(ws.recv(), 3)
+    run_with_server(auth, body)
+
+
+# ── GUI hooks ─────────────────────────────────────────────────────────────────
+
+def test_on_ready_reports_bound_port(auth):
+    seen = []
+
+    async def body(url, srv, ex):
+        assert seen == [int(url.rsplit(":", 1)[1])]
+    run_with_server(auth, body, on_ready=seen.append)
+
+
+def test_sessions_changed_on_auth_and_disconnect(auth):
+    calls = []
+
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await pair(ws, auth)
+            assert await wait_until(lambda: len(calls) >= 1)
+            assert srv.connected_device_ids() == {"d1"}
+        n = len(calls)
+        assert await wait_until(lambda: len(calls) > n)
+        assert srv.connected_device_ids() == set()
+    run_with_server(auth, body, on_sessions_changed=lambda: calls.append(1))
+
+
+def test_unauthenticated_connection_does_not_fire_sessions_changed(auth):
+    calls = []
+
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await recv_json(ws)
+            await ws.send("{bad")
+            await recv_json(ws)
+        await asyncio.sleep(0.1)
+        assert calls == []
+    run_with_server(auth, body, on_sessions_changed=lambda: calls.append(1))
+
+
+def test_disconnect_device_closes_only_that_device(auth):
+    async def body(url, srv, ex):
+        async with connect(url) as ws1, connect(url) as ws2:
+            await pair(ws1, auth, device_id="d1")
+            await pair(ws2, auth, device_id="d2")
+            assert await wait_until(lambda: srv.connected_device_ids() == {"d1", "d2"})
+            srv.disconnect_device("d1")
+            with pytest.raises(ConnectionClosed):
+                await asyncio.wait_for(ws1.recv(), 3)
+            s2 = next(s for s in srv.sessions if s.device_id == "d2")
+            s2.send({"type": "still_here"})
+            assert await recv_json(ws2) == {"type": "still_here"}
     run_with_server(auth, body)
