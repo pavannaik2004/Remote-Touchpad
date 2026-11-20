@@ -265,6 +265,10 @@ S→C {"type":"file_saved","id":<str>,"path":<str>} | {"type":"file_error","id":
 
 ## Phase 7: Server app redesign, devices list, tray, QR
 
+> **Superseded (2026-11-20):** the server-app half is redesigned in PySide6 in
+> `2026-11-20-server-gui-rebuild-design.md` and done before Phase 2. Phase 7 now covers only the
+> phone's QR scanner. Phase 3's laser overlay becomes a Qt window rather than a Tk `Toplevel`.
+
 ```
 ┌ Remote Touchpad ─────────────────────────── ● Running  [ Stop ] ┐
 │ ┌ Connect a phone ───────────────┐ ┌ Devices ──────────────────┐ │
