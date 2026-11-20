@@ -1,47 +1,64 @@
 # ─────────────────────────────────────────────
 # utils/logger.py  –  Shared logging factory
 # ─────────────────────────────────────────────
+"""
+Every module logs through ``get_logger(name)``.
+
+Named loggers carry no handlers of their own and always propagate to the
+root logger. Output is attached at the root, once:
+
+* From source (not frozen): one stdout handler on the root logger.
+* Always: the GUI installs ``gui.log_bridge.QtLogHandler`` on the root
+  logger, so the Logs page sees every record in both modes.
+
+The root logger's own level is left alone, so third-party libraries
+(websockets, PIL…) still only surface WARNING and above.
+"""
+
 import logging
 import sys
 
 import config
 
+_LEVEL = getattr(logging, config.LOG_LEVEL.upper(), logging.DEBUG)
+_root_configured = False
+
+
+class _CurrentStdoutHandler(logging.StreamHandler):
+    """Writes to whatever ``sys.stdout`` is *now*, not at creation time.
+
+    main_gui.py may swap stdout for devnull, and test capture swaps it per
+    test; binding the stream once would write to a stale object.
+    """
+
+    @property
+    def stream(self):  # type: ignore[override]
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, _value) -> None:
+        pass
+
+
+def _configure_root() -> None:
+    global _root_configured
+    if _root_configured:
+        return
+    _root_configured = True
+    if getattr(sys, "frozen", False):
+        return   # windowed exe: no console; the GUI handler is the output
+    handler = _CurrentStdoutHandler()
+    handler.setLevel(_LEVEL)
+    handler.setFormatter(logging.Formatter(
+        fmt=config.LOG_FORMAT, datefmt=config.LOG_DATE_FORMAT,
+    ))
+    logging.getLogger().addHandler(handler)
+
 
 def get_logger(name: str) -> logging.Logger:
-    """
-    Return a named logger configured for console output.
-
-    Calling get_logger() multiple times with the same *name*
-    always returns the same logger instance; handlers are only
-    attached once, preventing duplicate log lines.
-    """
+    """Return the named logger, configured to propagate to the root."""
+    _configure_root()
     logger = logging.getLogger(name)
-
-    if not logger.handlers:
-        level = getattr(logging, config.LOG_LEVEL.upper(), logging.DEBUG)
-        logger.setLevel(level)
-
-        # In a PyInstaller windowed exe (frozen=True) there is no real stdout.
-        # Skip the StreamHandler and propagate to root so the GUI's
-        # TkLogHandler (attached to the root logger) receives all records.
-        # In CLI / dev mode add a StreamHandler and stop propagation to
-        # avoid duplicate lines in the terminal.
-        is_frozen = getattr(sys, "frozen", False)
-        if not is_frozen:
-            handler = logging.StreamHandler(sys.stdout)
-            handler.setLevel(level)
-            try:
-                handler.stream.reconfigure(line_buffering=True)
-            except AttributeError:
-                pass
-            formatter = logging.Formatter(
-                fmt=config.LOG_FORMAT,
-                datefmt=config.LOG_DATE_FORMAT,
-            )
-            handler.setFormatter(formatter)
-            logger.addHandler(handler)
-            logger.propagate = False  # terminal already sees it — don't double-print
-        else:
-            logger.propagate = True   # let records bubble up to root → TkLogHandler
-
+    logger.setLevel(_LEVEL)
+    logger.propagate = True
     return logger

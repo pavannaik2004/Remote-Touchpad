@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from gui.pages.devices import DevicesPage
+from gui.log_bridge import QtLogHandler
 from gui.pages.home import HomePage
+from gui.pages.logs import LogsPage
 from gui.pages.settings import SettingsPage
 from gui.paths import resource_path
 from gui.settings_store import Settings
@@ -70,12 +72,13 @@ class MainWindow(QMainWindow):
         return home
 
     def _make_other_pages(self, log_handler) -> list[QWidget]:
-        pages: list[QWidget] = [DevicesPage(self._c), SettingsPage(self._c, self._saver)]
-        for name in PAGE_NAMES[3:]:
-            w = QWidget()
-            w.setObjectName(f"{name.lower()}Page")
-            pages.append(w)
-        return pages
+        # Without a bridge (e.g. in tests) the Logs page gets a handler that
+        # is not attached to logging, so it simply stays empty.
+        return [
+            DevicesPage(self._c),
+            SettingsPage(self._c, self._saver),
+            LogsPage(log_handler or QtLogHandler()),
+        ]
 
     def show_page(self, name: str) -> None:
         self._sidebar.setCurrentRow(PAGE_NAMES.index(name))
