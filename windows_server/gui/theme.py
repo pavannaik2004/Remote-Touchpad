@@ -121,6 +121,9 @@ def _stylesheet(c: dict[str, str]) -> str:
         background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 8px;
         padding: 5px 8px; selection-background-color: {c['accent_soft']};
     }}
+    /* Hide spin arrows here, not with setButtonSymbols(NoButtons): under a
+       stylesheet that collapses the inner line edit to 1 px. Arrow keys still work. */
+    QSpinBox::up-button, QSpinBox::down-button {{ width: 0px; border: none; }}
     QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{ border-color: {c['accent']}; }}
     QPlainTextEdit#logView {{ font-family: "Cascadia Mono", Consolas, monospace; font-size: 9pt; }}
     QCheckBox {{ spacing: 10px; }}
