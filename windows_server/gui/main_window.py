@@ -1,0 +1,79 @@
+"""Main window: sidebar navigation over a stack of pages."""
+
+from __future__ import annotations
+
+import os
+from typing import Callable
+
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget, QVBoxLayout,
+    QWidget,
+)
+
+from gui.pages.home import HomePage
+from gui.paths import resource_path
+from gui.settings_store import Settings
+
+PAGE_NAMES = ["Home", "Devices", "Settings", "Logs"]
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, controller, settings_saver: Callable[[Settings], None],
+                 log_handler=None, parent=None) -> None:
+        super().__init__(parent)
+        self._c = controller
+        self._saver = settings_saver
+        self.setWindowTitle("Remote Touchpad")
+        self.resize(860, 560)
+        self.setMinimumSize(720, 480)
+        icon = resource_path("icon.png")
+        if os.path.exists(icon):
+            self.setWindowIcon(QIcon(icon))
+
+        central = QWidget()
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        side = QWidget()
+        side.setObjectName("sidebarColumn")
+        side.setFixedWidth(176)
+        side_layout = QVBoxLayout(side)
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(0)
+        title = QLabel("Remote Touchpad")
+        title.setObjectName("appTitle")
+        side_layout.addWidget(title)
+        self._sidebar = QListWidget()
+        self._sidebar.setObjectName("sidebar")
+        self._sidebar.addItems(PAGE_NAMES)
+        side_layout.addWidget(self._sidebar, 1)
+        layout.addWidget(side)
+
+        self._pages = QStackedWidget()
+        self._pages.setObjectName("pages")
+        self._pages.addWidget(self._make_home())
+        for page in self._make_other_pages(log_handler):
+            self._pages.addWidget(page)
+        layout.addWidget(self._pages, 1)
+
+        self._sidebar.currentRowChanged.connect(self._pages.setCurrentIndex)
+        self._sidebar.setCurrentRow(0)
+        self.setCentralWidget(central)
+
+    def _make_home(self) -> QWidget:
+        home = HomePage(self._c)
+        home.open_devices.connect(lambda: self.show_page("Devices"))
+        return home
+
+    def _make_other_pages(self, log_handler) -> list[QWidget]:
+        pages = []
+        for name in PAGE_NAMES[1:]:
+            w = QWidget()
+            w.setObjectName(f"{name.lower()}Page")
+            pages.append(w)
+        return pages
+
+    def show_page(self, name: str) -> None:
+        self._sidebar.setCurrentRow(PAGE_NAMES.index(name))

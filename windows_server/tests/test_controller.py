@@ -8,21 +8,7 @@ from websockets.sync.client import connect
 
 from gui.controller import ServerController
 from gui.settings_store import Settings
-from tests.fakes import FakeExecutor
-
-
-class FakeBroadcast:
-    instances = []
-
-    def __init__(self, server_ip, server_port, **_):
-        self.ip, self.port, self.running = server_ip, server_port, False
-        FakeBroadcast.instances.append(self)
-
-    def start(self):
-        self.running = True
-
-    def stop(self):
-        self.running = False
+from tests.fakes import FakeBroadcast, FakeExecutor
 
 
 def free_port() -> int:
