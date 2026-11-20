@@ -86,6 +86,15 @@ def _stylesheet(c: dict[str, str]) -> str:
     #qrFrame {{ background: #FFFFFF; border-radius: 10px; }}
     #qrPlaceholder {{ background: {c['raised']}; border-radius: 10px; color: {c['muted']}; }}
 
+    QFrame[role="deviceRow"] {{
+        background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 12px;
+    }}
+    QFrame[role="deviceRow"] QLabel {{ background: transparent; border: none; }}
+    #deviceName {{ font-weight: 600; }}
+    #pairedLabel {{ font-size: 9pt; }}
+    #deviceDot {{ font-size: 11pt; color: {c['border']}; }}
+    #deviceDot[connected="true"] {{ color: {c['ok']}; }}
+
     #statusPill {{ border-radius: 11px; padding: 3px 12px; font-weight: 600; font-size: 9pt; }}
     #statusPill[state="stopped"] {{ background: {c['raised']}; color: {c['muted']}; }}
     #statusPill[state="starting"] {{ background: {c['raised']}; color: {c['warn']}; }}

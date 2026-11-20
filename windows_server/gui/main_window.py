@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gui.pages.devices import DevicesPage
 from gui.pages.home import HomePage
 from gui.paths import resource_path
 from gui.settings_store import Settings
@@ -68,8 +69,8 @@ class MainWindow(QMainWindow):
         return home
 
     def _make_other_pages(self, log_handler) -> list[QWidget]:
-        pages = []
-        for name in PAGE_NAMES[1:]:
+        pages: list[QWidget] = [DevicesPage(self._c)]
+        for name in PAGE_NAMES[2:]:
             w = QWidget()
             w.setObjectName(f"{name.lower()}Page")
             pages.append(w)
