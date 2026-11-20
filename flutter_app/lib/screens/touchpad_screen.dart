@@ -51,6 +51,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
   bool _showKeyboard = false;
   bool _connected = false;
   StreamSubscription<bool>? _connSub;
+  StreamSubscription<ConnStatus>? _statusSub;
 
   // ── Settings bottom sheet ────────────────────────────────────────────────────
 
@@ -62,6 +63,17 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _connected = widget.wsService.isConnected;
     _connSub = widget.wsService.connectionState.listen((s) {
       if (mounted) setState(() => _connected = s);
+    });
+    // A reconnect the PC refuses (e.g. "Forget devices") stops retrying and
+    // reports unauthorized — go back and ask for the PIN instead of showing
+    // "Reconnecting…" forever.
+    _statusSub = widget.wsService.status.listen((s) {
+      if (s == ConnStatus.unauthorized && mounted) {
+        _disconnect(
+          message: 'This PC no longer trusts this phone — '
+              'connect again and enter the PIN to pair.',
+        );
+      }
     });
 
     _recognizer = TouchpadGestureRecognizer(sensitivity: _sensitivity);
@@ -293,12 +305,15 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     );
   }
 
-  void _disconnect() {
+  void _disconnect({String? message}) {
     widget.wsService.disconnect();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    Navigator.of(
-      context,
-    ).pushReplacement(MaterialPageRoute(builder: (_) => const ConnectScreen()));
+    // Clear the whole stack: the gyro screen may be pushed on top of us when
+    // the PC revokes this phone, and it must not survive underneath.
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => ConnectScreen(initialError: message)),
+      (_) => false,
+    );
   }
 
   @override
@@ -308,6 +323,7 @@ class _TouchpadScreenState extends State<TouchpadScreen> {
     _gestureSub?.cancel();
     _recognizer.dispose();
     _connSub?.cancel();
+    _statusSub?.cancel();
     super.dispose();
   }
 }

@@ -7,18 +7,32 @@ WebSocketServer – replaces the old TCP ConnectionManager.
 Architecture
 ------------
 * Uses asyncio + websockets for a non-blocking event loop.
-* Handles one-at-a-time persistent WebSocket connections from the
-  Flutter app (though multiple simultaneous connections are safe).
-* Parses every incoming frame as UTF-8 JSON and dispatches to
-  CommandParser.  All command parsing is synchronous and sub-µs;
+* Every connection must authenticate before any input is executed: the
+  server sends a ``challenge``, the first client frame must be ``pair``
+  (PIN) or ``hello`` (HMAC proof from a saved token). See server/auth.py.
+* After auth, every incoming frame is parsed as UTF-8 JSON and dispatched
+  to CommandParser.  All command parsing is synchronous and sub-µs;
   clicking or typing calls pyautogui which is fast enough not to
   block the event loop meaningfully on LAN frame rates.
-* Exposes a thread-safe WebSocketServerThread wrapper so gui/app.py
+* Each connection gets a ``Session`` (server/session.py) whose ``send()``
+  lets any thread push a frame back to that phone.
+* Exposes a thread-safe WebSocketServerThread wrapper so gui/controller.py
   can call the familiar .start() / .stop() API without asyncio
   knowledge.
 
-JSON frame format (Flutter → Server)
---------------------------------------
+Handshake (both directions)
+---------------------------
+  S→C {"type":"challenge", "nonce":<hex32>, "server_name":<str>, "proto":2}
+  C→S {"type":"pair",  "device_id":<str>, "device_name":<str>, "pin":"123456"}
+   or {"type":"hello", "device_id":<str>, "device_name":<str>,
+       "proof":<hex>}          // HMAC-SHA256(key=token, msg=nonce)
+  S→C {"type":"auth_ok", "token":<hex64>}   // token only after "pair"
+   or {"type":"auth_fail", "reason":"unknown_device"|"bad_pin"|"locked"|
+                                    "bad_request"}  → close code 4401
+  No first frame within HANDSHAKE_TIMEOUT → close code 4408.
+
+JSON frame format after auth (Flutter → Server)
+-----------------------------------------------
   {"type":"move",         "dx":<float>,  "dy":<float>}
   {"type":"click",        "button":"left"|"right"|"double"}
   {"type":"scroll",       "dx":<float>,  "dy":<float>}
@@ -44,13 +58,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Optional
+import socket
+from typing import Any, Callable, Optional
 
 import websockets
+from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
 
 import config
+import server.auth as auth_mod
+from server.auth import Authenticator
 from server.command_parser import CommandParser
+from server.session import Session
 from utils.logger import get_logger
+
+CLOSE_AUTH_FAILED = 4401
+CLOSE_AUTH_TIMEOUT = 4408
 
 
 # ── Core asyncio server ───────────────────────────────────────────────────────
@@ -63,14 +85,27 @@ class WebSocketServer:
     def __init__(
         self,
         parser: CommandParser,
+        auth: Authenticator,
         host: str = config.HOST,
         port: int = config.PORT,
+        server_name: Optional[str] = None,
+        on_ready: Optional[Callable[[int], None]] = None,
+        on_sessions_changed: Optional[Callable[[], None]] = None,
     ) -> None:
         self._parser = parser
+        self._on_ready = on_ready
+        self._on_sessions_changed = on_sessions_changed
+        # Immutable snapshot, replaced (never mutated) on the loop thread so
+        # other threads can read it without a lock.
+        self._connected_ids: frozenset[str] = frozenset()
+        self._auth = auth
         self._host = host
         self._port = port
+        self._server_name = server_name or socket.gethostname()
         self._log = get_logger(self.__class__.__name__)
         self._stop_event: Optional[asyncio.Event] = None
+        self._server: Any = None
+        self.sessions: set[Session] = set()
 
     async def start(self) -> None:
         """
@@ -78,6 +113,7 @@ class WebSocketServer:
         is called from the same or another coroutine / thread-safe call.
         """
         self._stop_event = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
 
         self._log.info(
             "WebSocket server starting on ws://%s:%d", self._host, self._port
@@ -91,38 +127,116 @@ class WebSocketServer:
             ping_timeout=30,
             max_size=65_536,       # 64 KB per frame – more than enough for JSON
             compression=None,      # no deflate – lower latency, less CPU
-        ):
+        ) as server:
+            self._server = server
+            bound = server.sockets[0].getsockname()[1] if server.sockets else self._port
             self._log.info(
                 "WebSocket server ready — waiting for connections on port %d",
-                self._port,
+                bound,
             )
+            self._notify(self._on_ready, bound)
             await self._stop_event.wait()   # block until stop_event is set
 
+        self._server = None
         self._log.info("WebSocket server shut down cleanly.")
 
     def request_stop(self) -> None:
         """
         Signal the running server to stop.  Safe to call from any thread.
-        The caller (WebSocketServerThread) must have stored a reference to the
-        event loop in ``self._loop`` before calling this.
         """
         if self._stop_event is not None and self._loop is not None:
             self._loop.call_soon_threadsafe(self._stop_event.set)
 
-    # Stored by WebSocketServerThread so request_stop() can reach it
+    def disconnect_all(self) -> None:
+        """Close every connected session. Must run on the server's loop
+        thread; use WebSocketServerThread.disconnect_all() from elsewhere."""
+        for session in list(self.sessions):
+            session.close()
+
+    def disconnect_device(self, device_id: str) -> None:
+        """Close every session of one device. Loop thread only."""
+        for session in list(self.sessions):
+            if session.device_id == device_id:
+                session.close()
+
+    def connected_device_ids(self) -> set[str]:
+        """Snapshot of authenticated device ids. Safe from any thread."""
+        return set(self._connected_ids)
+
+    def _sessions_updated(self) -> None:
+        self._connected_ids = frozenset(
+            s.device_id for s in self.sessions if s.device_id
+        )
+        self._notify(self._on_sessions_changed)
+
+    def _notify(self, fn: Optional[Callable[..., None]], *args) -> None:
+        """Observer callbacks must never be able to break the server."""
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as exc:
+            self._log.error("callback %r failed: %s", fn, exc)
+
+    # Set by start(); also pre-set by WebSocketServerThread.
     _loop: Optional[asyncio.AbstractEventLoop] = None
 
     # ── Connection handler ────────────────────────────────────────────────────
 
+    async def _authenticate(self, ws, session: Session) -> bool:
+        """Run the challenge/response handshake. Returns True on success;
+        on failure the connection has already been told why and closed."""
+        nonce = self._auth.new_nonce()
+        await ws.send(json.dumps({
+            "type": "challenge", "nonce": nonce,
+            "server_name": self._server_name, "proto": 2,
+        }))
+
+        try:
+            raw = await asyncio.wait_for(ws.recv(), auth_mod.HANDSHAKE_TIMEOUT)
+        except asyncio.TimeoutError:
+            self._log.warning("Auth timeout from %s", session.ip)
+            await ws.close(CLOSE_AUTH_TIMEOUT, "auth timeout")
+            return False
+
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", errors="ignore")
+        try:
+            packet = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            packet = None
+
+        result = self._auth.handle(packet, nonce, session.ip)
+        await ws.send(json.dumps(result.reply))
+        if not result.ok:
+            reason = result.reply.get("reason", "")
+            self._log.warning("Auth failed from %s: %s", session.ip, reason)
+            await ws.close(CLOSE_AUTH_FAILED, reason)
+            return False
+
+        session.device_id = result.device_id
+        session.device_name = result.device_name
+        session.authenticated = True
+        return True
+
     async def _handle_connection(self, ws) -> None:   # type: ignore[no-untyped-def]
         """
-        Async generator that reads all frames from one connected client.
+        Authenticates one connected client, then reads all of its frames.
         Runs as an independent coroutine for each connection.
         """
         addr = ws.remote_address
-        self._log.info("Client connected: %s:%s", *addr)
+        session = Session(ws, asyncio.get_running_loop(), addr)
+        self._log.info("Client connected: %s:%s", addr[0], addr[1])
 
         try:
+            if not await self._authenticate(ws, session):
+                return
+            self.sessions.add(session)
+            self._sessions_updated()
+            self._log.info(
+                "Device '%s' authenticated from %s", session.device_name, session.ip
+            )
+
             async for raw in ws:
                 # Decode bytes frames to str
                 if isinstance(raw, bytes):
@@ -147,9 +261,9 @@ class WebSocketServer:
                 # for meaningful time (move just accumulates; click is <1 ms)
                 self._parser.parse_and_execute(packet)
 
-        except websockets.exceptions.ConnectionClosedOK:
+        except ConnectionClosedOK:
             pass  # clean disconnect
-        except websockets.exceptions.ConnectionClosedError as exc:
+        except ConnectionClosedError as exc:
             self._log.warning(
                 "Connection closed with error from %s: %s", addr, exc
             )
@@ -158,9 +272,16 @@ class WebSocketServer:
                 "Unexpected error in handler for %s: %s", addr, exc
             )
         finally:
+            if session in self.sessions:
+                self.sessions.discard(session)
+                self._sessions_updated()
             # A client can vanish mid-drag or mid-pinch; release anything held.
-            self._parser.on_client_disconnected()
-            self._log.info("Client disconnected: %s:%s", *addr)
+            # Only for authenticated sessions: an unauthenticated stranger
+            # connecting and dropping must not be able to release a
+            # legitimate user's held button or modifier.
+            if session.authenticated:
+                self._parser.on_client_disconnected()
+            self._log.info("Client disconnected: %s:%s", addr[0], addr[1])
 
 
 # ── Thread wrapper (drop-in replacement for ConnectionManager) ────────────────
@@ -171,7 +292,7 @@ class WebSocketServerThread:
     on a daemon background thread.
 
     API is intentionally identical to the old ``ConnectionManager``:
-      thread = WebSocketServerThread(parser, host=..., port=...)
+      thread = WebSocketServerThread(parser, auth, host=..., port=...)
       thread.start()   # called from a daemon thread – blocks until stopped
       thread.stop()    # called from GUI thread – signals the loop to stop
     """
@@ -179,10 +300,17 @@ class WebSocketServerThread:
     def __init__(
         self,
         parser: CommandParser,
+        auth: Authenticator,
         host: str = config.HOST,
         port: int = config.PORT,
+        server_name: Optional[str] = None,
+        on_ready: Optional[Callable[[int], None]] = None,
+        on_sessions_changed: Optional[Callable[[], None]] = None,
     ) -> None:
-        self._ws_server = WebSocketServer(parser, host=host, port=port)
+        self._ws_server = WebSocketServer(
+            parser, auth, host=host, port=port, server_name=server_name,
+            on_ready=on_ready, on_sessions_changed=on_sessions_changed,
+        )
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._log = get_logger(self.__class__.__name__)
 
@@ -220,3 +348,19 @@ class WebSocketServerThread:
         if self._loop and not self._loop.is_closed():
             self._ws_server.request_stop()
         self._log.info("Server stopped.")
+
+    def disconnect_all(self) -> None:
+        """Thread-safe: close every connected session."""
+        loop = self._loop
+        if loop and not loop.is_closed():
+            loop.call_soon_threadsafe(self._ws_server.disconnect_all)
+
+    def disconnect_device(self, device_id: str) -> None:
+        """Thread-safe: close every session of one device."""
+        loop = self._loop
+        if loop and not loop.is_closed():
+            loop.call_soon_threadsafe(self._ws_server.disconnect_device, device_id)
+
+    def connected_device_ids(self) -> set[str]:
+        """Thread-safe snapshot of authenticated device ids."""
+        return self._ws_server.connected_device_ids()

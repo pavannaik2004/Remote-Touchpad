@@ -7,9 +7,12 @@ address every BROADCAST_INTERVAL seconds so the Flutter mobile app
 can discover the server without the user typing an IP manually.
 
 Packet format (plain UTF-8):
-  REMOTE_TOUCHPAD:<server_ip>:<tcp_port>
+  REMOTE_TOUCHPAD:<server_ip>:<ws_port>:<hostname>
 
-  e.g.  REMOTE_TOUCHPAD:192.168.1.42:5000
+  e.g.  REMOTE_TOUCHPAD:192.168.1.42:5000:DESKTOP-PC
+
+  The hostname is optional for parsers: older clients read only the first
+  three fields. Colons are stripped from the hostname so it stays one field.
 
 The mobile app listens on UDP port BROADCAST_PORT and parses
 this string to show the server in a "Nearby servers" scan list.
@@ -40,8 +43,10 @@ class BroadcastService:
         server_port: int = config.PORT,
         broadcast_port: int = config.BROADCAST_PORT,
         interval: float = config.BROADCAST_INTERVAL,
+        server_name: str | None = None,
     ) -> None:
         self._ip             = server_ip
+        self._server_name    = (server_name or socket.gethostname()).replace(":", "")
         self._server_port    = server_port
         self._broadcast_port = broadcast_port
         self._interval       = interval
@@ -91,8 +96,13 @@ class BroadcastService:
         except Exception:
             return "255.255.255.255"
 
+    def _message(self) -> bytes:
+        return (
+            f"{BEACON_PREFIX}:{self._ip}:{self._server_port}:{self._server_name}"
+        ).encode("utf-8")
+
     def _loop(self) -> None:
-        message = f"{BEACON_PREFIX}:{self._ip}:{self._server_port}".encode("utf-8")
+        message = self._message()
         broadcast_addr = self._subnet_broadcast(self._ip)
         self._log.info("Using broadcast address: %s", broadcast_addr)
 

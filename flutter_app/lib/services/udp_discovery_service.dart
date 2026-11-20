@@ -3,6 +3,29 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+/// A PC found on the LAN. [name] is its hostname when the beacon carries one.
+class DiscoveredServer {
+  const DiscoveredServer(this.ip, [this.name]);
+  final String ip;
+  final String? name;
+}
+
+/// Parses a discovery datagram.
+///
+/// Beacon format: `REMOTE_TOUCHPAD:<ip>:<port>[:<hostname>]` (older servers
+/// omit the hostname). A bare IP string is accepted as a legacy beacon; any
+/// other payload falls back to [senderIp]. Returns null when no IP results.
+DiscoveredServer? parseBeacon(String raw, String senderIp) {
+  raw = raw.trim();
+  final parts = raw.split(':');
+  if (parts.length >= 3 && parts[0] == 'REMOTE_TOUCHPAD') {
+    final name = parts.length >= 4 && parts[3].isNotEmpty ? parts[3] : null;
+    return parts[1].isEmpty ? null : DiscoveredServer(parts[1], name);
+  }
+  final ip = raw.isNotEmpty && !raw.contains('REMOTE_TOUCHPAD') ? raw : senderIp;
+  return ip.isEmpty ? null : DiscoveredServer(ip);
+}
+
 /// Listens on UDP port 5001 for server discovery beacons.
 ///
 /// The Windows server broadcasts its IP every 2 seconds.
@@ -28,15 +51,17 @@ class UdpDiscoveryService {
     } catch (_) {}
   }
 
-  /// Scans for [timeout] and yields each new unique server IP discovered.
+  /// Scans for [timeout] and yields each new unique server discovered.
   ///
   /// The returned stream closes after [timeout] elapses or [stop] is called.
-  Stream<String> discover({Duration timeout = const Duration(seconds: 5)}) {
+  Stream<DiscoveredServer> discover({
+    Duration timeout = const Duration(seconds: 5),
+  }) {
     // Use a StreamController so we can subscribe to the socket with a single
     // .listen() call. The previous async* / udp.first-in-a-loop pattern was
     // broken because RawDatagramSocket is single-subscription: after the first
     // .first cancels the subscription the socket stops dispatching events.
-    final controller = StreamController<String>();
+    final controller = StreamController<DiscoveredServer>();
 
     () async {
       await _acquireLock();
@@ -84,19 +109,12 @@ class UdpDiscoveryService {
           if (event == RawSocketEvent.read) {
             final dg = udp!.receive();
             if (dg != null) {
-              // Beacon format: "REMOTE_TOUCHPAD:192.168.1.42:5000"
-              final raw = String.fromCharCodes(dg.data).trim();
-              final parts = raw.split(':');
-              String resolved;
-              if (parts.length >= 3 && parts[0] == 'REMOTE_TOUCHPAD') {
-                resolved = parts[1]; // extract IP from beacon
-              } else if (raw.isNotEmpty && !raw.contains('REMOTE_TOUCHPAD')) {
-                resolved = raw; // legacy: raw IP string
-              } else {
-                resolved = dg.address.address; // fallback to sender address
-              }
-              if (resolved.isNotEmpty && seen.add(resolved)) {
-                if (!controller.isClosed) controller.add(resolved);
+              final server = parseBeacon(
+                String.fromCharCodes(dg.data),
+                dg.address.address,
+              );
+              if (server != null && seen.add(server.ip)) {
+                if (!controller.isClosed) controller.add(server);
               }
             }
           } else if (event == RawSocketEvent.closed) {
