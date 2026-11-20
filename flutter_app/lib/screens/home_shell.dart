@@ -41,6 +41,13 @@ class _HomeShellState extends State<HomeShell> {
   bool _showKeyboard = false;
   bool _overviewOpen = false;
   bool _connected = false;
+
+  /// True while the app is not visible. Back on this root route, or Home,
+  /// only backgrounds the app on Android — the shell stays mounted and the
+  /// socket stays open — so the body is dropped while hidden: the gyro stops
+  /// sending and a held drag/zoom is released, as when the overview opens.
+  bool _hidden = false;
+  late final AppLifecycleListener _lifecycle;
   StreamSubscription<bool>? _connSub;
   StreamSubscription<ConnStatus>? _statusSub;
 
@@ -65,6 +72,10 @@ class _HomeShellState extends State<HomeShell> {
       }
     });
     _tabs.addListener(_onTabsChanged);
+    _lifecycle = AppLifecycleListener(
+      onHide: () => setState(() => _hidden = true),
+      onShow: () => setState(() => _hidden = false),
+    );
 
     // Keep screen on while connected
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -171,6 +182,7 @@ class _HomeShellState extends State<HomeShell> {
   /// The active tab's body. The `ValueKey` makes a switch dispose the old
   /// body rather than reuse its state.
   Widget _body() {
+    if (_hidden) return const SizedBox.expand();
     final kind = _tabs.active;
     final sensitivity = _tabs.sensitivity(kind);
     return switch (kind) {
@@ -199,6 +211,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     WakelockPlus.disable();
+    _lifecycle.dispose();
     _tabs.removeListener(_onTabsChanged);
     _connSub?.cancel();
     _statusSub?.cancel();
