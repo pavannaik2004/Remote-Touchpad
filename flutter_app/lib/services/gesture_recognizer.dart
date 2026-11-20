@@ -403,12 +403,21 @@ class TouchpadGestureRecognizer {
   }
 
   /// A pointer was cancelled by the system — abandon the session cleanly.
-  void cancel() {
-    if (_mode == _Mode.drag) _emit(const DragGesture(DragPhase.end));
-    if (_mode == _Mode.zoom) _emit(const ZoomGesture(ZoomPhase.end, 1.0));
-    if (_mode == _Mode.drag3) _emit(const DragGesture(DragPhase.end));
+  ///
+  /// Returns, in order, the end events it emitted (empty when nothing was
+  /// held). [events] is async, so a caller that is tearing down and cancels
+  /// its subscription right after this call would never see them on the
+  /// stream — it must send these itself, or the PC keeps the button / Ctrl.
+  List<GestureEvent> cancel() {
+    final ended = <GestureEvent>[
+      if (_mode == _Mode.drag) const DragGesture(DragPhase.end),
+      if (_mode == _Mode.zoom) const ZoomGesture(ZoomPhase.end, 1.0),
+      if (_mode == _Mode.drag3) const DragGesture(DragPhase.end),
+    ];
+    ended.forEach(_emit);
     _positions.clear();
     _reset();
+    return ended;
   }
 
   // ── Clock ──────────────────────────────────────────────────────────────────

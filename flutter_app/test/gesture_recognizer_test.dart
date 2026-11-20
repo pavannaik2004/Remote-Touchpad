@@ -589,4 +589,29 @@ void main() {
 
     recognizer.dispose();
   });
+
+  // A widget tearing down mid-gesture cancels its subscription right after
+  // calling cancel(); the stream is async, so the end events must also come
+  // back synchronously or the PC is left holding the button / Ctrl.
+  test('cancel returns the end events synchronously', () async {
+    final h = Harness();
+    h.down(1, 100, 100);
+    await h.advance(kLongPressMs + 20); // drag started
+    final ended = h.recognizer.cancel();
+    expect(ended, hasLength(1));
+    expect((ended.single as DragGesture).phase, DragPhase.end);
+  });
+
+  test('cancel mid-zoom returns the zoom end', () async {
+    final h = Harness();
+    h.down(1, 100, 200);
+    h.down(2, 300, 200);
+    await pinch(h, 6, 5);
+    final ended = h.recognizer.cancel();
+    expect((ended.single as ZoomGesture).phase, ZoomPhase.end);
+  });
+
+  test('cancel with nothing held returns nothing', () {
+    expect(Harness().recognizer.cancel(), isEmpty);
+  });
 }
