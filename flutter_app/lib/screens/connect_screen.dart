@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/tab_model.dart';
 import '../services/websocket_service.dart';
 import '../services/udp_discovery_service.dart';
 import '../theme.dart';
 import '../widgets/pin_dialog.dart';
-import 'touchpad_screen.dart';
+import 'home_shell.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key, this.initialError});
@@ -123,13 +124,17 @@ class _ConnectScreenState extends State<ConnectScreen>
       try {
         await _wsService.connect(ip, port, pin: pin);
         await _savePrefs(ip, port);
+        final tabs = TabsController(await SharedPreferences.getInstance());
         HapticFeedback.mediumImpact();
         if (mounted) {
           _udpService.stop();
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
-              builder: (_) =>
-                  TouchpadScreen(wsService: _wsService, serverIp: ip),
+              builder: (_) => HomeShell(
+                wsService: _wsService,
+                serverIp: ip,
+                tabs: tabs,
+              ),
             ),
           );
         }
