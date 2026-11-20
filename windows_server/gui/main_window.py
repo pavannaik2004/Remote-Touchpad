@@ -5,10 +5,11 @@ from __future__ import annotations
 import os
 from typing import Callable
 
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget,
+    QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from gui.pages.devices import DevicesPage
@@ -23,6 +24,9 @@ PAGE_NAMES = ["Home", "Devices", "Settings", "Logs"]
 
 
 class MainWindow(QMainWindow):
+    quit_requested = Signal()     # window closed and the app should exit
+    hidden_to_tray = Signal()     # window closed but the app keeps running
+
     def __init__(self, controller, settings_saver: Callable[[Settings], None],
                  log_handler=None, parent=None) -> None:
         super().__init__(parent)
@@ -82,3 +86,19 @@ class MainWindow(QMainWindow):
 
     def show_page(self, name: str) -> None:
         self._sidebar.setCurrentRow(PAGE_NAMES.index(name))
+
+    def show_and_raise(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        # Hide to the tray only when there *is* a tray; otherwise closing
+        # would leave an invisible process with no way back in.
+        if self._c.settings.close_to_tray and QSystemTrayIcon.isSystemTrayAvailable():
+            event.ignore()
+            self.hide()
+            self.hidden_to_tray.emit()
+        else:
+            event.accept()
+            self.quit_requested.emit()

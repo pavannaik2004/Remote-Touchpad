@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Remote Touchpad turns an Android phone into a wireless touchpad/keyboard for a Windows PC over LAN.
 Two independent apps in one repo, joined only by a JSON-over-WebSocket protocol:
 
-- `windows_server/` — Python 3 + Tkinter GUI, asyncio WebSocket server, drives the OS cursor.
+- `windows_server/` — Python 3 + PySide6 (Qt) GUI, asyncio WebSocket server, drives the OS cursor.
 - `flutter_app/` — Flutter/Dart Android client (Android only; iOS is not configured).
 
 There is no shared codebase or codegen between them. **The protocol is the contract**, and it is
@@ -22,6 +22,7 @@ documented in three places that must be kept in sync when a packet type is added
 ```bash
 pip install -r requirements.txt
 python main_gui.py                 # GUI control panel (primary entry point)
+python main_gui.py --minimized     # start hidden in the tray (what the Windows sign-in entry runs)
 python main.py                     # headless CLI server
 python main.py --port 9090         # custom port
 python build.py --exe              # PyInstaller only -> dist/RemoteTouchpad.exe
@@ -105,10 +106,18 @@ WebSocket port is 5000, overridable from the GUI settings card.
 
 Three concurrent contexts, deliberately separated:
 
-1. **Tk main thread** (`gui/app.py`) owns the UI, the settings file, and the server lifecycle. It
-   constructs `ActionExecutor` → `CommandParser` → `WebSocketServerThread` + `BroadcastService` and
-   starts the server on a daemon thread. `gui/log_handler.py` funnels `logging` records back into the
-   Tk text widget with batched flushes, so log emission from other threads never touches Tk directly.
+1. **Qt GUI thread** (`gui/`, PySide6). `gui/controller.py:ServerController` is the **only** GUI
+   object that imports `server.*`: it constructs `ActionExecutor` → `CommandParser` →
+   `WebSocketServerThread` + `BroadcastService` and starts the server on a daemon thread. Pages
+   (`gui/pages/`), the tray (`gui/tray.py`) and the window only call controller methods and listen
+   to its signals. Server-side events arrive as plain callbacks (`on_ready`, `on_sessions_changed`,
+   `PinManager(on_change)`, `Authenticator(on_paired)`) on the server thread; each re-emits a
+   private Qt signal on the controller, and because the controller lives on the GUI thread Qt
+   queues those onto it — no polling, no widget touched off-thread. `gui/log_bridge.py` does the
+   same for `logging`. A `generation` counter drops late callbacks from a server that was stopped,
+   and a server that only becomes ready after `stop()` shuts itself down from `on_ready`.
+   State goes `stopped → starting → running` only on `on_ready` (the socket is listening), or
+   `→ error` if the server thread raises (e.g. port in use).
 2. **Server thread** (`server/ws_server.py`) runs a private asyncio event loop.
    `WebSocketServerThread` is a thread-safe wrapper preserving the `.start()`/`.stop()` API of the
    older TCP `ConnectionManager`; `stop()` reaches into the loop via `call_soon_threadsafe`. Frame
@@ -126,6 +135,32 @@ Three concurrent contexts, deliberately separated:
    jitter; do not "simplify" it by calling the OS directly from the WebSocket handler. `_tick()` is
    deliberately callable on its own so tests can drive one frame at a time —
    `ActionExecutor(start_loop=False)` builds an executor with no background thread.
+
+### Server GUI
+
+Sidebar pages Home (status, PIN, QR, address), Devices, Settings, Logs; a tray icon
+(`gui/tray.py`); `gui/application.py:AppShell` owns quit/error/notification wiring and `run()` the
+process-level pieces. Behaviour worth knowing before changing it:
+
+- **Close hides to the tray** only when `close_to_tray` is on *and* a tray exists; otherwise it
+  quits. Quit always goes through `AppShell.quit` → `controller.stop()`, which runs
+  `release_all()` + `shutdown()` synchronously; `aboutToQuit` calls `stop()` again as a backstop.
+- **One instance per user** (`gui/single_instance.py`, `QLocalServer` named
+  `RemoteTouchpad-<USERNAME>`): a second launch asks the first to show its window and exits. On
+  Windows two pipe servers can share a name, so ownership is decided by connecting first; the owner
+  reads the "show" message synchronously because the notifier disconnects at once.
+- **Styling lives in `gui/theme.py` only** (Fusion + one QSS, follows Windows light/dark). Don't bake
+  colours into a widget's own `setStyleSheet` — they won't change when Windows switches theme. A
+  selector keyed on an ancestor's property (`#card[dimmed="true"] QLabel`) needs
+  `repolish(widget, recursive=True)`. Hide `QSpinBox` arrows in QSS, never with
+  `setButtonSymbols(NoButtons)`: under a stylesheet that collapses the text field to 1 px.
+- GUI tests use `pytest-qt` with `QT_QPA_PLATFORM=offscreen` (set in `tests/conftest.py`); the
+  `make_controller` fixture wires a real server on port 0 to `FakeExecutor`/`FakeBroadcast`, so
+  tests never move the mouse or broadcast on the LAN. For screenshots offscreen, set
+  `QT_QPA_FONTDIR=C:/Windows/Fonts` or every glyph renders as a box.
+- `utils/logger.get_logger` loggers propagate to the root logger; the stdout handler (source runs)
+  and the GUI's `QtLogHandler` both sit on root. The root's own level is left alone so third-party
+  DEBUG/INFO stays out.
 
 `CommandParser` never raises: unknown packet types and bad arguments are logged and dropped, which
 keeps a malformed client from killing the connection.
@@ -183,15 +218,18 @@ orphans a `DragGesture(start)` and leaves the left mouse button held down on the
 - `windows_server/config.py` — compile-time defaults (host, ports, `MOVEMENT_HZ`, log level).
   `_movement_loop` reads `config.MOVEMENT_HZ`, so changing it does take effect; keep it in step with
   the client's 120 Hz tick timer.
-- `windows_server/settings.json` — runtime, GUI-editable (`port`, `sensitivity`, `auto_start`),
-  written next to the executable/source by `gui/app.py`.
+- `windows_server/settings.json` — runtime, GUI-editable (`port`, `sensitivity`, `auto_start`,
+  `close_to_tray`), read/written by `gui/settings_store.py`. Location (`gui/paths.py`): the source
+  dir from source; `%APPDATA%\Remote Touchpad` when frozen. Each field is validated on its own and
+  falls back to its default, so a hand-edited file can't stop the app starting; unknown keys survive
+  a save.
 - Sensitivity is applied on **both** sides: `TouchpadScreen._sensitivity` scales deltas before send,
   `ActionExecutor.sensitivity` scales again on receive. They multiply.
 - `utils/windows_registry.py` toggles auto-start via `HKCU\...\CurrentVersion\Run`.
 - `windows_server/trusted_devices.json` — paired phones (`device_id` → token, name, timestamps),
   next to `settings.json` (headless `main.py`: next to the script/exe). It holds secrets and is
-  git-ignored. The GUI's PIN label is **polled** every 500 ms because the PIN rotates on the
-  server thread. On the phone, `services/device_identity.dart` keeps the device id and one token
+  git-ignored. The PIN rotates on the server thread after a pair; the GUI learns of it through
+  `PinManager(on_change)` → a queued Qt signal. On the phone, `services/device_identity.dart` keeps the device id and one token
   per `host:port` in shared_preferences; `WebSocketService.sendJson` drops packets until `auth_ok`
   so the 120 Hz tick can't race a `move` ahead of `hello` on reconnect.
 

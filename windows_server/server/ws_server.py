@@ -16,7 +16,7 @@ Architecture
   block the event loop meaningfully on LAN frame rates.
 * Each connection gets a ``Session`` (server/session.py) whose ``send()``
   lets any thread push a frame back to that phone.
-* Exposes a thread-safe WebSocketServerThread wrapper so gui/app.py
+* Exposes a thread-safe WebSocketServerThread wrapper so gui/controller.py
   can call the familiar .start() / .stop() API without asyncio
   knowledge.
 

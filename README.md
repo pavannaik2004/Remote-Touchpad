@@ -43,14 +43,16 @@ If you do not want to install, you can run `RemoteTouchpad.exe` directly.
 ## Connect And Use (Both Devices)
 
 1. Make sure PC and phone are connected to the same Wi-Fi.
-2. Start the Windows server app first.
+2. Start the Windows server app and click **Start server**. The Home page shows the PC's
+   address, a 6-digit pairing PIN and a QR code. Closing the window keeps it running in the
+   tray (right-click the tray icon to quit); paired phones are listed under **Devices**.
 3. Open the Android app.
 4. Connect by either:
 	- Scan/auto-discovery, or
 	- Enter the PC IP and port manually.
 5. The first time, the phone asks for a **6-digit PIN** — type the PIN shown in the Windows
-   app. The phone is remembered after that and reconnects on its own. Use **Forget devices**
-   in the Windows app to un-pair every phone.
+   app. The phone is remembered after that and reconnects on its own. Use **Devices** in the
+   Windows app to disconnect or forget a phone.
 6. After connection, use:
 	- Touchpad gestures for mouse movement/clicks
 	- Keyboard input from phone to PC
