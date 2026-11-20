@@ -1,0 +1,139 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_touchpad/models/tab_model.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<TabsController> _controller([Map<String, Object> prefs = const {}]) async {
+  SharedPreferences.setMockInitialValues(prefs);
+  return TabsController(await SharedPreferences.getInstance());
+}
+
+/// A second controller over the same (mock) store — what an app restart sees.
+Future<TabsController> _restart() async =>
+    TabsController(await SharedPreferences.getInstance());
+
+void main() {
+  test('defaults to a single active touchpad tab', () async {
+    final c = await _controller();
+    expect(c.tabs, [TabKind.touchpad]);
+    expect(c.active, TabKind.touchpad);
+    expect(c.available, [TabKind.airMouse]);
+  });
+
+  test('open appends, selects, and is idempotent', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.open(TabKind.airMouse);
+    expect(c.tabs, [TabKind.touchpad, TabKind.airMouse]);
+    expect(c.active, TabKind.airMouse);
+    expect(c.available, isEmpty);
+  });
+
+  test('select switches between open tabs', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.select(TabKind.touchpad);
+    expect(c.active, TabKind.touchpad);
+  });
+
+  test('select ignores a kind that is not open', () async {
+    final c = await _controller();
+    c.select(TabKind.airMouse);
+    expect(c.active, TabKind.touchpad);
+    expect(c.tabs, [TabKind.touchpad]);
+  });
+
+  test('closing the active tab selects its neighbour', () async {
+    final a = await _controller();
+    a.open(TabKind.airMouse); // active airMouse (last)
+    a.close(TabKind.airMouse);
+    expect(a.active, TabKind.touchpad);
+
+    final b = await _controller();
+    b.open(TabKind.airMouse);
+    b.select(TabKind.touchpad); // active touchpad (first)
+    b.close(TabKind.touchpad);
+    expect(b.tabs, [TabKind.airMouse]);
+    expect(b.active, TabKind.airMouse);
+  });
+
+  test('closing an inactive tab keeps the active one', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.close(TabKind.touchpad);
+    expect(c.active, TabKind.airMouse);
+  });
+
+  test('closing the last tab leaves a fresh touchpad', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.close(TabKind.touchpad);
+    c.close(TabKind.airMouse);
+    expect(c.tabs, [TabKind.touchpad]);
+    expect(c.active, TabKind.touchpad);
+  });
+
+  test('closeAll leaves a single touchpad', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.closeAll();
+    expect(c.tabs, [TabKind.touchpad]);
+    expect(c.active, TabKind.touchpad);
+  });
+
+  test('state survives a restart', () async {
+    final c = await _controller();
+    c.open(TabKind.airMouse);
+    c.setSensitivity(TabKind.airMouse, 2.2);
+
+    final r = await _restart();
+    expect(r.tabs, [TabKind.touchpad, TabKind.airMouse]);
+    expect(r.active, TabKind.airMouse);
+    expect(r.sensitivity(TabKind.airMouse), 2.2);
+  });
+
+  test('unknown and duplicate kinds in prefs are dropped', () async {
+    final c = await _controller({
+      'tabs.open': ['presentation', 'airMouse', 'airMouse'],
+      'tabs.active': 'presentation',
+    });
+    expect(c.tabs, [TabKind.airMouse]);
+    expect(c.active, TabKind.airMouse);
+
+    final d = await _controller({
+      'tabs.open': ['presentation'],
+    });
+    expect(d.tabs, [TabKind.touchpad]);
+    expect(d.active, TabKind.touchpad);
+  });
+
+  test('sensitivity defaults per kind', () async {
+    final c = await _controller();
+    expect(c.sensitivity(TabKind.touchpad), 1.5);
+    expect(c.sensitivity(TabKind.airMouse), 1.5);
+  });
+
+  test("sensitivity is clamped to the kind's range", () async {
+    final c = await _controller({
+      'sensitivity.touchpad': 9.0,
+      'sensitivity.airMouse': 0.01,
+    });
+    expect(c.sensitivity(TabKind.touchpad), 3.0);
+    expect(c.sensitivity(TabKind.airMouse), 0.2);
+
+    c.setSensitivity(TabKind.touchpad, 0.0);
+    expect(c.sensitivity(TabKind.touchpad), 0.3);
+  });
+
+  test('mutators notify listeners only on change', () async {
+    final c = await _controller();
+    var calls = 0;
+    c.addListener(() => calls++);
+
+    c.select(TabKind.touchpad); // already active
+    c.select(TabKind.airMouse); // not open
+    expect(calls, 0);
+
+    c.open(TabKind.airMouse);
+    expect(calls, 1);
+  });
+}

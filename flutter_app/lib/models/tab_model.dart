@@ -1,0 +1,135 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// A kind of tab the shell can host. One tab per kind.
+///
+/// The enum value's `name` is the persisted key (`tabs.open`, `tabs.active`,
+/// `sensitivity.<name>`): never rename a value, or saved tabs are dropped.
+enum TabKind {
+  touchpad(
+    label: 'Touchpad',
+    icon: Icons.touch_app,
+    minSensitivity: 0.3,
+    maxSensitivity: 3.0,
+    sensitivityDivisions: 27,
+    defaultSensitivity: 1.5,
+  ),
+  airMouse(
+    label: 'Air mouse',
+    icon: Icons.threed_rotation,
+    minSensitivity: 0.2,
+    maxSensitivity: 3.0,
+    sensitivityDivisions: 28,
+    defaultSensitivity: 1.5,
+  );
+
+  const TabKind({
+    required this.label,
+    required this.icon,
+    required this.minSensitivity,
+    required this.maxSensitivity,
+    required this.sensitivityDivisions,
+    required this.defaultSensitivity,
+  });
+
+  final String label;
+  final IconData icon;
+  final double minSensitivity;
+  final double maxSensitivity;
+  final int sensitivityDivisions;
+  final double defaultSensitivity;
+}
+
+/// The open tabs, which one is active, and each kind's sensitivity —
+/// persisted so the app reopens as it was left.
+///
+/// There is never an empty tab list: closing the last tab, or [closeAll],
+/// leaves a single [TabKind.touchpad].
+class TabsController extends ChangeNotifier {
+  TabsController(this._prefs) {
+    final byName = TabKind.values.asNameMap();
+    for (final name in _prefs.getStringList(_openKey) ?? const <String>[]) {
+      final kind = byName[name];
+      if (kind != null && !_tabs.contains(kind)) _tabs.add(kind);
+    }
+    if (_tabs.isEmpty) _tabs.add(_default);
+    final stored = byName[_prefs.getString(_activeKey)];
+    _active = stored != null && _tabs.contains(stored) ? stored : _tabs.first;
+  }
+
+  static const _openKey = 'tabs.open';
+  static const _activeKey = 'tabs.active';
+  static const _default = TabKind.touchpad;
+  static String _sensitivityKey(TabKind kind) => 'sensitivity.${kind.name}';
+
+  final SharedPreferences _prefs;
+  final List<TabKind> _tabs = [];
+  late TabKind _active;
+
+  List<TabKind> get tabs => List.unmodifiable(_tabs);
+  TabKind get active => _active;
+
+  /// Kinds not open yet, in enum order — what "New tab" offers.
+  List<TabKind> get available =>
+      TabKind.values.where((k) => !_tabs.contains(k)).toList();
+
+  /// Opens [kind] if it isn't open, and makes it active.
+  void open(TabKind kind) {
+    if (_tabs.contains(kind) && _active == kind) return;
+    if (!_tabs.contains(kind)) _tabs.add(kind);
+    _active = kind;
+    _changed();
+  }
+
+  void select(TabKind kind) {
+    if (!_tabs.contains(kind) || _active == kind) return;
+    _active = kind;
+    _changed();
+  }
+
+  void close(TabKind kind) {
+    final index = _tabs.indexOf(kind);
+    if (index < 0) return;
+    _tabs.removeAt(index);
+    if (_tabs.isEmpty) {
+      _tabs.add(_default);
+      _active = _default;
+    } else if (_active == kind) {
+      _active = _tabs[index < _tabs.length ? index : _tabs.length - 1];
+    }
+    _changed();
+  }
+
+  void closeAll() {
+    if (_tabs.length == 1 && _tabs.first == _default && _active == _default) {
+      return;
+    }
+    _tabs
+      ..clear()
+      ..add(_default);
+    _active = _default;
+    _changed();
+  }
+
+  /// The stored sensitivity for [kind], clamped to its slider range — a
+  /// hand-edited or out-of-range value would otherwise trip `Slider`'s
+  /// assert and crash the settings sheet.
+  double sensitivity(TabKind kind) =>
+      (_prefs.getDouble(_sensitivityKey(kind)) ?? kind.defaultSensitivity)
+          .clamp(kind.minSensitivity, kind.maxSensitivity);
+
+  void setSensitivity(TabKind kind, double value) {
+    final clamped = value.clamp(kind.minSensitivity, kind.maxSensitivity);
+    if (clamped == sensitivity(kind)) return;
+    unawaited(_prefs.setDouble(_sensitivityKey(kind), clamped));
+    notifyListeners();
+  }
+
+  void _changed() {
+    unawaited(_prefs.setStringList(_openKey, [for (final k in _tabs) k.name]));
+    unawaited(_prefs.setString(_activeKey, _active.name));
+    notifyListeners();
+  }
+}
