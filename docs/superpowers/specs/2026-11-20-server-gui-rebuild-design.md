@@ -131,6 +131,9 @@ timer and the Tk `after()` log flushing.
   added or removed. Also `disconnect_device(device_id)`, with a thread-safe wrapper on
   `WebSocketServerThread`.
 - `Authenticator(on_paired=callable)` fires with the device name after a successful `pair`.
+- `WebSocketServer(..., on_ready=callable)` fires once the socket is listening. The controller
+  moves `starting → running` on it and `starting → error` if the server thread raises (e.g. port
+  in use). Today the GUI marks itself running before the bind has happened.
 
 **Behaviour to preserve from `app.py`:**
 - The settings file location (AppData when frozen, falling back to the exe dir; the source dir
