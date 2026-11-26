@@ -23,6 +23,8 @@ Supported packet types
                                    "app_prev"|"app_next"|"task_view"|
                                    "desktop_prev"|"desktop_next"}
   {"type":"drag",         "state":"start"|"end"}
+  {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
+  {"type":"laser",        "on":<bool>}
 
 Design notes
 ------------
@@ -38,7 +40,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from server.action_executor import ActionExecutor
+from server.action_executor import PRESENT_ACTIONS, ActionExecutor
 from utils.logger import get_logger
 
 
@@ -59,6 +61,8 @@ class CommandParser:
             "key":          self._handle_key,
             "action":       self._handle_action,
             "drag":         self._handle_drag,
+            "present":      self._handle_present,
+            "laser":        self._handle_laser,
         }
 
         # Named system actions dispatched through {"type":"action","name":"..."}
@@ -177,3 +181,19 @@ class CommandParser:
             self._executor.drag_end()
         else:
             self._log.warning("Unknown drag state: %r", state)
+
+    def _handle_present(self, p: dict) -> None:
+        """{"type":"present","action":"next"|"prev"|"start"|"end"|"black"}"""
+        action = str(p.get("action", "")).lower()
+        if action in PRESENT_ACTIONS:
+            self._executor.present(action)
+        else:
+            self._log.warning("Unknown present action: %r", action)
+
+    def _handle_laser(self, p: dict) -> None:
+        """{"type":"laser","on":<bool>} — strictly a JSON bool."""
+        on = p.get("on")
+        if isinstance(on, bool):
+            self._executor.set_laser(on)
+        else:
+            self._log.warning("Bad laser packet (on must be a bool): %r", p)

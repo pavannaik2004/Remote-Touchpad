@@ -81,6 +81,8 @@ def test_parser_only_calls_methods_the_real_executor_has():
         {"type": "key", "text": "a"},
         {"type": "drag", "state": "start"},
         {"type": "drag", "state": "end"},
+        {"type": "present", "action": "next"},
+        {"type": "laser", "on": True},
     ]:
         p.parse_and_execute(pkt)
     p.on_client_disconnected()
@@ -88,3 +90,38 @@ def test_parser_only_calls_methods_the_real_executor_has():
         assert hasattr(ActionExecutor, name), name
     for name in p._actions:
         assert hasattr(ActionExecutor, name), name
+
+
+# ── Presentation ─────────────────────────────────────────────────────────────
+
+def test_present_dispatches_each_action(parser):
+    for a in ("next", "prev", "start", "end", "black"):
+        parser.parse_and_execute({"type": "present", "action": a})
+    parser.parse_and_execute({"type": "present", "action": "NEXT"})
+    assert parser._executor.calls == [
+        ("present", ("next",)), ("present", ("prev",)), ("present", ("start",)),
+        ("present", ("end",)), ("present", ("black",)), ("present", ("next",)),
+    ]
+
+
+def test_present_unknown_action_dropped(parser):
+    parser.parse_and_execute({"type": "present", "action": "rewind"})
+    parser.parse_and_execute({"type": "present"})
+    assert parser._executor.calls == []
+
+
+def test_laser_on_off_dispatch(parser):
+    parser.parse_and_execute({"type": "laser", "on": True})
+    parser.parse_and_execute({"type": "laser", "on": False})
+    assert parser._executor.calls == [("set_laser", (True,)), ("set_laser", (False,))]
+
+
+@pytest.mark.parametrize("packet", [
+    {"type": "laser", "on": "true"},
+    {"type": "laser", "on": 1},
+    {"type": "laser", "on": None},
+    {"type": "laser"},
+])
+def test_laser_non_bool_dropped(parser, packet):
+    parser.parse_and_execute(packet)
+    assert parser._executor.calls == []

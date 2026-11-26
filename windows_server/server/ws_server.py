@@ -44,6 +44,8 @@ JSON frame format after auth (Flutter → Server)
                                   "app_prev"|"app_next"|"task_view"|
                                   "desktop_prev"|"desktop_next"}
   {"type":"drag",         "state":"start"|"end"}
+  {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
+  {"type":"laser",        "on":<bool>}
 
 Performance notes
 -----------------
