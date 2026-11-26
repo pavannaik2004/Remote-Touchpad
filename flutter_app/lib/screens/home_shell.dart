@@ -9,6 +9,7 @@ import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../widgets/air_mouse_body.dart';
 import '../widgets/keyboard_panel.dart';
+import '../widgets/presentation_body.dart';
 import '../widgets/sensitivity_sheet.dart';
 import '../widgets/touchpad_surface.dart';
 import 'connect_screen.dart';
@@ -196,7 +197,13 @@ class _HomeShellState extends State<HomeShell> {
           send: _send,
           sensitivity: sensitivity,
         ),
-      TabKind.presentation => const SizedBox.expand(),
+      TabKind.presentation => PresentationBody(
+          key: const ValueKey(TabKind.presentation),
+          send: _send,
+          sensitivity: sensitivity,
+          connected: _connected,
+          tabs: _tabs,
+        ),
     };
   }
 

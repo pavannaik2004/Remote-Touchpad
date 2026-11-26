@@ -45,6 +45,8 @@ enum ConnStatus { connecting, connected, reconnecting, unauthorized, disconnecte
 ///                                    "app_prev"|"app_next"|"task_view"|
 ///                                    "desktop_prev"|"desktop_next"}
 ///   {"type":"drag",         "state":"start"|"end"}
+///   {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
+///   {"type":"laser",        "on":<bool>}
 /// ```
 /// PC → phone frames after auth_ok arrive on [messages].
 ///

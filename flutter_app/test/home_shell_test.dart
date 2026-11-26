@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
+import 'package:remote_touchpad/widgets/presentation_body.dart';
 import 'package:remote_touchpad/widgets/touchpad_surface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -58,6 +59,20 @@ void main() {
     await tester.pump();
     expect(find.text('Close all'), findsNothing);
     expect(find.byType(TouchpadSurface), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('presentation tab builds PresentationBody', (tester) async {
+    tabs.open(TabKind.presentation);
+    await pumpShell(tester);
+    expect(find.byType(PresentationBody), findsOneWidget);
+
+    // Hidden → body dropped, so its dispose turns the PC's laser off.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(find.byType(PresentationBody), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
   });
