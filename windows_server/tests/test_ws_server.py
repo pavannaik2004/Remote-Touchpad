@@ -267,7 +267,7 @@ def test_stale_session_of_same_device_keeps_the_laser(auth):
             await old.close()
             assert await wait_until(lambda: len(srv.sessions) == 1)
             assert await wait_until(
-                lambda: ("release_all", (), {"release_laser": False}) in ex.calls)
+                lambda: ("release_all", (), {"keep_device_state": True}) in ex.calls)
             assert ("release_all", ()) not in ex.calls
     run_with_server(auth, body)
 

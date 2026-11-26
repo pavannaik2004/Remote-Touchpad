@@ -505,15 +505,19 @@ def test_release_all_turns_laser_off(ex):
     assert ex.laser_on is False
 
 
-def test_release_all_can_keep_the_laser(ex):
+def test_keep_device_state_keeps_keys_and_laser(ex, held):
     # The same phone reconnected while its old, half-open socket was still
-    # timing out: that late teardown must not switch the live laser off.
+    # timing out: that late teardown must not switch the live laser off, nor
+    # let go of keys the reconnected phone is holding (its next heartbeat
+    # would re-press them).
     seen = []
     ex.on_laser_change = seen.append
     ex.set_laser(True)
-    ex.release_all(release_laser=False)
+    ex.key_down("w")
+    ex.release_all(keep_device_state=True)
     assert ex.laser_on is True
     assert seen == [True]
+    assert held == [("press", "w")]
 
 
 # ── Hotkeys and media keys ───────────────────────────────────────────────────
@@ -550,3 +554,134 @@ def test_hotkey_swallows_injection_errors(ex, monkeypatch):
 def test_media_actions_press_the_media_key(ex, keys, method, key):
     getattr(ex, method)()
     assert keys == [("tap", key)]
+
+
+# ── Held keys (gamepad) ──────────────────────────────────────────────────────
+
+@pytest.fixture
+def held(monkeypatch):
+    """Record key_input presses/releases as ('press'|'release', name)."""
+    events = []
+    monkeypatch.setattr(ae.key_input, "press", lambda n: events.append(("press", n)))
+    monkeypatch.setattr(ae.key_input, "release", lambda n: events.append(("release", n)))
+    return events
+
+
+@pytest.fixture
+def now(monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(ae.time, "monotonic", lambda: t[0])
+    return t
+
+
+def test_key_down_presses_once_and_repeats_only_refresh(ex, held, now):
+    ex.key_down("space")
+    now[0] += 0.5
+    ex.key_down("space")
+    assert held == [("press", "space")]
+
+
+def test_key_up_releases_and_forgets(ex, held, now):
+    ex.key_down("space")
+    ex.key_up("space")
+    ex.key_up("space")
+    assert held == [("press", "space"), ("release", "space")]
+
+
+def test_key_up_of_unheld_key_does_nothing(ex, held):
+    ex.key_up("space")
+    assert held == []
+
+
+def test_failed_press_is_not_tracked(ex, monkeypatch, now):
+    released = []
+
+    def boom(n):
+        raise OSError("SendInput injected nothing")
+
+    monkeypatch.setattr(ae.key_input, "press", boom)
+    monkeypatch.setattr(ae.key_input, "release", released.append)
+    ex.key_down("space")
+    ex.key_up("space")
+    now[0] += 10
+    ex._tick()
+    assert released == []
+
+
+def test_watchdog_releases_after_timeout(ex, held, now):
+    start = now[0]
+    ex.key_down("up")
+    now[0] = start + 1.4
+    ex._tick()
+    assert ("release", "up") not in held
+
+    now[0] = start + 1.0
+    ex.key_down("up")          # heartbeat
+    now[0] = start + 2.4
+    ex._tick()
+    assert ("release", "up") not in held
+
+    now[0] = start + 2.6
+    ex._tick()
+    assert held == [("press", "up"), ("release", "up")]
+
+
+def test_failed_key_up_is_retried_on_next_tick(ex, monkeypatch, now):
+    attempts = []
+
+    def flaky_release(n):
+        attempts.append(n)
+        if len(attempts) == 1:
+            raise OSError("SendInput injected nothing")
+
+    monkeypatch.setattr(ae.key_input, "press", lambda n: None)
+    monkeypatch.setattr(ae.key_input, "release", flaky_release)
+    ex.key_down("x")
+    ex.key_up("x")              # fails
+    ex._tick()                  # retried at once, not after 1.5 s
+    assert attempts == ["x", "x"]
+    ex._tick()
+    assert attempts == ["x", "x"]   # released: no further attempts
+
+
+def test_key_watchdog_throttles_logging(ex, monkeypatch, now):
+    logs = []
+
+    class LogRecorder:
+        def warning(self, msg, *args):
+            logs.append(msg)
+
+        def error(self, msg, *args):
+            logs.append(msg)
+
+        def info(self, msg, *args):
+            pass
+
+        def debug(self, msg, *args):
+            pass
+
+    attempts = []
+
+    def always_fail(n):
+        attempts.append(n)
+        raise OSError("nope")
+
+    monkeypatch.setattr(ae.key_input, "press", lambda n: None)
+    monkeypatch.setattr(ae.key_input, "release", always_fail)
+    monkeypatch.setattr(ex, "_log", LogRecorder())
+    ex.key_down("w")
+    now[0] += ae._KEY_HOLD_TIMEOUT + 0.1
+    for _ in range(100):
+        ex._tick()
+    assert len(attempts) == 100       # retried every tick
+    assert len(logs) <= 1             # but logged once
+
+
+def test_release_all_releases_held_keys(ex, held):
+    ex.key_down("w")
+    ex.key_down("space")
+    ex.release_all()
+    assert sorted(e for e in held if e[0] == "release") == [
+        ("release", "space"), ("release", "w")]
+    ex._tick()
+    assert len(held) == 4

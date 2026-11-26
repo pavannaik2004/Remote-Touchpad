@@ -290,12 +290,12 @@ class WebSocketServer:
                 # A phone whose Wi-Fi blipped reconnects in seconds, but its
                 # old half-open socket only times out 30-50 s later. That late
                 # teardown must not switch off the laser the live session
-                # turned back on.
+                # turned back on, nor let go of keys it is holding.
                 reconnected = any(
                     s.authenticated and s.device_id == session.device_id
                     for s in self.sessions
                 )
-                self._parser.on_client_disconnected(keep_laser=reconnected)
+                self._parser.on_client_disconnected(keep_device_state=reconnected)
             self._log.info("Client disconnected: %s:%s", addr[0], addr[1])
 
 

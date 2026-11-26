@@ -35,9 +35,12 @@ media_play_pause()   – media play/pause key (also media_next/_prev/_stop)
 hotkey(names)        – press a combo of keys.KEYS names, release in reverse
 drag_start()         – hold primary mouse button
 drag_end()           – release primary mouse button
-release_all()        – release every held input (Ctrl, mouse button, pending
-                        motion/scroll/fling); called on client disconnect and
-                        on server shutdown
+key_down(name)       – hold a keys.KEYS key; a repeat only refreshes its timer
+key_up(name)         – release a held key (the _tick watchdog also releases
+                        keys not refreshed for _KEY_HOLD_TIMEOUT)
+release_all()        – release every held input (Ctrl, mouse button, held
+                        keys, laser, pending motion/scroll/fling); called on
+                        client disconnect and on server shutdown
 shutdown()           – stop the background movement loop
 """
 
@@ -84,6 +87,12 @@ PRESENT_ACTIONS = frozenset({"next", "prev", "start", "end", "black"})
 
 # Most keys one {"type":"hotkey"} packet may press together.
 HOTKEY_MAX_KEYS = 4
+
+# A held key ({"type":"key_down"}) not refreshed for this long is released.
+# The phone re-sends key_down every 0.5 s while a finger is down, so this only
+# fires when the phone has gone quiet (Wi-Fi drop, crash) — long before the
+# old socket's 30–50 s TCP timeout would run the disconnect guard.
+_KEY_HOLD_TIMEOUT = 1.5
 # Arrows, Esc and B behave the same in PowerPoint and Google Slides. "start"
 # is absent: its key depends on the foreground app (see present()).
 _PRESENT_KEYS = {"next": "right", "prev": "left", "end": "esc", "black": "b"}
@@ -139,6 +148,13 @@ class ActionExecutor:
         self._zoom_last_update: float = 0.0
         self._zoom_logging_suppressed: bool = False
 
+        # ── Held keys (gamepad): name -> last key_down, time.monotonic() ───
+        # _keys_lock is never held together with _zoom_lock or _move_lock,
+        # so it adds no lock-ordering constraint.
+        self._keys_lock = threading.Lock()
+        self._held: dict[str, float] = {}
+        self._keys_logging_suppressed: bool = False
+
         # ── Laser pointer (drawn by the GUI's overlay, never touched here) ──
         # The GUI sets on_laser_change; headless main.py leaves it None.
         self.on_laser_change: Optional[Callable[[bool], None]] = None
@@ -180,6 +196,11 @@ class ActionExecutor:
             if not self._zoom_logging_suppressed:
                 self._log.warning("Zoom idle past %.1fs — releasing Ctrl", _ZOOM_IDLE_TIMEOUT)
             self.zoom_end()
+
+        # Same rule for held keys: release any the phone stopped refreshing.
+        # Also outside _move_lock (it takes _keys_lock).
+        if self._held:
+            self._release_stale_keys()
 
         with self._move_lock:
             self._accum_x += self._pending_dx
@@ -524,11 +545,71 @@ class ActionExecutor:
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
-    def release_all(self, release_laser: bool = True) -> None:
+    # ── Held keys (gamepad) ──────────────────────────────────────────────────
+
+    def key_down(self, name: str) -> None:
+        """Press and hold ``name`` (from keys.KEYS). If it is already held,
+        only refresh its timer — a heartbeat must never re-press a key."""
+        with self._keys_lock:
+            if name in self._held:
+                self._held[name] = time.monotonic()
+                return
+            try:
+                key_input.press(name)
+            except Exception as exc:
+                self._log.error("key_down(%r) failed: %s", name, exc)
+                return
+            self._held[name] = time.monotonic()
+
+    def key_up(self, name: str) -> None:
+        """Release a held key. A key that isn't held is ignored."""
+        with self._keys_lock:
+            if name in self._held:
+                self._release_held(name)
+
+    def _release_held(self, name: str) -> None:
+        """Release one held key. Caller holds _keys_lock.
+
+        On failure the key stays in _held with a timestamp of -inf, so the
+        next tick's watchdog retries it. The retry is unbounded but logged
+        once per stuck episode (as with zoom), or a persistent failure would
+        flood the log at 120 Hz.
+        """
+        try:
+            key_input.release(name)
+        except Exception as exc:
+            self._held[name] = float("-inf")
+            if not self._keys_logging_suppressed:
+                self._log.error("Releasing key %r failed: %s (retrying)", name, exc)
+                self._keys_logging_suppressed = True
+            return
+        del self._held[name]
+        self._keys_logging_suppressed = False
+
+    def _release_stale_keys(self) -> None:
+        """Watchdog: release keys not refreshed for _KEY_HOLD_TIMEOUT."""
+        now = time.monotonic()
+        with self._keys_lock:
+            for name, t in list(self._held.items()):
+                if now - t > _KEY_HOLD_TIMEOUT:
+                    if t != float("-inf"):
+                        self._log.info(
+                            "Key %r not refreshed for %.1fs — releasing",
+                            name, _KEY_HOLD_TIMEOUT)
+                    self._release_held(name)
+
+    def _release_all_keys(self) -> None:
+        with self._keys_lock:
+            for name in list(self._held):
+                self._release_held(name)
+
+    def release_all(self, keep_device_state: bool = False) -> None:
         """Release every held input. Called when a client disconnects.
 
-        ``release_laser=False`` keeps the laser on: the disconnecting socket
-        was a stale one from a phone that has already reconnected.
+        ``keep_device_state=True`` keeps the laser on and held keys down: the
+        disconnecting socket was a stale one from a phone that has already
+        reconnected, and the live session still wants both. Keys it is no
+        longer refreshing are released by the _tick watchdog anyway.
 
         Without this, a client that drops mid-drag leaves the left mouse
         button held down permanently, and one that drops mid-pinch leaves
@@ -541,8 +622,9 @@ class ActionExecutor:
             self._pending_dx = self._pending_dy = 0.0
             self._pending_scroll_x = self._pending_scroll_y = 0.0
             self._scroll_vx = self._scroll_vy = 0.0
-        if release_laser:
-            self.set_laser(False)   # a dropped phone must not leave the dot on screen
+        if not keep_device_state:
+            self._release_all_keys()  # a dropped phone must not strand a key
+            self.set_laser(False)     # ...or leave the dot on screen
         self._log.info("All held inputs released.")
 
     def shutdown(self) -> None:

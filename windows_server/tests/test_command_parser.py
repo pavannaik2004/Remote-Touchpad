@@ -132,9 +132,10 @@ def test_disconnect_releases_laser_by_default(parser):
     assert parser._executor.calls == [("release_all", ())]
 
 
-def test_disconnect_can_keep_the_laser(parser):
-    parser.on_client_disconnected(keep_laser=True)
-    assert parser._executor.calls == [("release_all", (), {"release_laser": False})]
+def test_disconnect_can_keep_device_state(parser):
+    parser.on_client_disconnected(keep_device_state=True)
+    assert parser._executor.calls == [
+        ("release_all", (), {"keep_device_state": True})]
 
 
 # ── hotkey + media actions ───────────────────────────────────────────────────
