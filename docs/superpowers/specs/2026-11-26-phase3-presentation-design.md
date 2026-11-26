@@ -284,7 +284,8 @@ Takes `send`, `sensitivity`, `connected` and the `TabsController` (for the laser
 5. The dot disappears on: switching tab, opening ▦, backgrounding the app, ⏏, killing the app,
    Wi-Fi off, Stop in the server GUI, quitting the server.
 6. Wi-Fi off then on with the Presentation tab open and the laser on: the dot comes back by
-   itself after reconnect.
+   itself after reconnect, **and is still there 60 s later** (the old socket's late timeout must
+   not switch it off).
 7. The packaged exe (`python build.py --exe`) shows the dot.
 
 ## Calls made by Claude (open to correction)

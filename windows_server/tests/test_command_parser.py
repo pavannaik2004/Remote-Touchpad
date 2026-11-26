@@ -125,3 +125,13 @@ def test_laser_on_off_dispatch(parser):
 def test_laser_non_bool_dropped(parser, packet):
     parser.parse_and_execute(packet)
     assert parser._executor.calls == []
+
+
+def test_disconnect_releases_laser_by_default(parser):
+    parser.on_client_disconnected()
+    assert parser._executor.calls == [("release_all", ())]
+
+
+def test_disconnect_can_keep_the_laser(parser):
+    parser.on_client_disconnected(keep_laser=True)
+    assert parser._executor.calls == [("release_all", (), {"release_laser": False})]

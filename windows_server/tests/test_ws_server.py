@@ -253,3 +253,30 @@ def test_disconnect_device_closes_only_that_device(auth):
             s2.send({"type": "still_here"})
             assert await recv_json(ws2) == {"type": "still_here"}
     run_with_server(auth, body)
+
+
+def test_stale_session_of_same_device_keeps_the_laser(auth):
+    # Wi-Fi blip: the phone reconnects while its old socket is still open on
+    # the server. When the old one finally drops, the laser must stay on.
+    async def body(url, srv, ex):
+        old = await connect(url)
+        await pair(old, auth, device_id="d1")
+        async with connect(url) as new:
+            await pair(new, auth, device_id="d1")
+            assert await wait_until(lambda: len(srv.sessions) == 2)
+            await old.close()
+            assert await wait_until(lambda: len(srv.sessions) == 1)
+            assert await wait_until(
+                lambda: ("release_all", (), {"release_laser": False}) in ex.calls)
+            assert ("release_all", ()) not in ex.calls
+    run_with_server(auth, body)
+
+
+def test_other_device_disconnect_still_releases_the_laser(auth):
+    async def body(url, srv, ex):
+        async with connect(url) as keep:
+            await pair(keep, auth, device_id="d1")
+            async with connect(url) as gone:
+                await pair(gone, auth, device_id="d2")
+            assert await wait_until(lambda: ("release_all", ()) in ex.calls)
+    run_with_server(auth, body)

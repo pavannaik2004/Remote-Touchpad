@@ -2,14 +2,15 @@
 
 
 class FakeExecutor:
-    """Records every call as (name, args)."""
+    """Records every call as (name, args), or (name, args, kwargs) when
+    keyword arguments are passed."""
 
     def __init__(self):
         self.calls = []
 
     def __getattr__(self, name):
-        def record(*args):
-            self.calls.append((name, args))
+        def record(*args, **kwargs):
+            self.calls.append((name, args, kwargs) if kwargs else (name, args))
         return record
 
 

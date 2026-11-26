@@ -491,8 +491,11 @@ class ActionExecutor:
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
-    def release_all(self) -> None:
+    def release_all(self, release_laser: bool = True) -> None:
         """Release every held input. Called when a client disconnects.
+
+        ``release_laser=False`` keeps the laser on: the disconnecting socket
+        was a stale one from a phone that has already reconnected.
 
         Without this, a client that drops mid-drag leaves the left mouse
         button held down permanently, and one that drops mid-pinch leaves
@@ -505,7 +508,8 @@ class ActionExecutor:
             self._pending_dx = self._pending_dy = 0.0
             self._pending_scroll_x = self._pending_scroll_y = 0.0
             self._scroll_vx = self._scroll_vy = 0.0
-        self.set_laser(False)   # a dropped phone must not leave the dot on screen
+        if release_laser:
+            self.set_laser(False)   # a dropped phone must not leave the dot on screen
         self._log.info("All held inputs released.")
 
     def shutdown(self) -> None:

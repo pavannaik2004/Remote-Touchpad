@@ -503,3 +503,14 @@ def test_release_all_turns_laser_off(ex):
     ex.release_all()
     assert seen == [True, False]
     assert ex.laser_on is False
+
+
+def test_release_all_can_keep_the_laser(ex):
+    # The same phone reconnected while its old, half-open socket was still
+    # timing out: that late teardown must not switch the live laser off.
+    seen = []
+    ex.on_laser_change = seen.append
+    ex.set_laser(True)
+    ex.release_all(release_laser=False)
+    assert ex.laser_on is True
+    assert seen == [True]

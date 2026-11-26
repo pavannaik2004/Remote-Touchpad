@@ -282,7 +282,15 @@ class WebSocketServer:
             # connecting and dropping must not be able to release a
             # legitimate user's held button or modifier.
             if session.authenticated:
-                self._parser.on_client_disconnected()
+                # A phone whose Wi-Fi blipped reconnects in seconds, but its
+                # old half-open socket only times out 30-50 s later. That late
+                # teardown must not switch off the laser the live session
+                # turned back on.
+                reconnected = any(
+                    s.authenticated and s.device_id == session.device_id
+                    for s in self.sessions
+                )
+                self._parser.on_client_disconnected(keep_laser=reconnected)
             self._log.info("Client disconnected: %s:%s", addr[0], addr[1])
 
 

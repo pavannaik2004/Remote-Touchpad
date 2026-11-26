@@ -111,15 +111,22 @@ class CommandParser:
         except Exception as exc:
             self._log.error("Unexpected parse error for %r: %s", packet, exc)
 
-    def on_client_disconnected(self) -> None:
+    def on_client_disconnected(self, keep_laser: bool = False) -> None:
         """Release held inputs when a client goes away.
 
         Called from the WebSocket handler's finally block. Without it, a
         client dropping mid-drag or mid-pinch leaves the mouse button or
         Ctrl held down indefinitely.
+
+        ``keep_laser`` is set when the same phone still has another live
+        session (it reconnected while this socket was timing out), so the
+        laser it turned back on stays on.
         """
         try:
-            self._executor.release_all()
+            if keep_laser:
+                self._executor.release_all(release_laser=False)
+            else:
+                self._executor.release_all()
         except Exception as exc:
             self._log.error("release_all() failed: %s", exc)
 
