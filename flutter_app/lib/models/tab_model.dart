@@ -37,7 +37,8 @@ enum TabKind {
     label: 'Shortcuts',
     icon: Icons.keyboard_command_key,
     movesCursor: false,
-  );
+  ),
+  numpad(label: 'Numpad', icon: Icons.dialpad, movesCursor: false);
 
   const TabKind({
     required this.label,

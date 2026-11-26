@@ -11,6 +11,7 @@ import '../theme.dart';
 import '../widgets/air_mouse_body.dart';
 import '../widgets/keyboard_panel.dart';
 import '../widgets/media_body.dart';
+import '../widgets/numpad_body.dart';
 import '../widgets/presentation_body.dart';
 import '../widgets/sensitivity_sheet.dart';
 import '../widgets/shortcuts_body.dart';
@@ -218,6 +219,10 @@ class _HomeShellState extends State<HomeShell> {
           key: const ValueKey(TabKind.shortcuts),
           send: _send,
           store: widget.shortcuts,
+        ),
+      TabKind.numpad => NumpadBody(
+          key: const ValueKey(TabKind.numpad),
+          send: _send,
         ),
     };
   }

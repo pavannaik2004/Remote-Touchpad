@@ -5,6 +5,7 @@ import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
 import 'package:remote_touchpad/widgets/media_body.dart';
+import 'package:remote_touchpad/widgets/numpad_body.dart';
 import 'package:remote_touchpad/widgets/presentation_body.dart';
 import 'package:remote_touchpad/widgets/shortcuts_body.dart';
 import 'package:remote_touchpad/widgets/touchpad_surface.dart';
@@ -95,6 +96,15 @@ void main() {
     tabs.open(TabKind.media);
     await pumpShell(tester);
     expect(find.byType(MediaBody), findsOneWidget);
+    expect(find.byTooltip('Sensitivity'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('numpad tab builds NumpadBody and hides sensitivity',
+      (tester) async {
+    tabs.open(TabKind.numpad);
+    await pumpShell(tester);
+    expect(find.byType(NumpadBody), findsOneWidget);
     expect(find.byTooltip('Sensitivity'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

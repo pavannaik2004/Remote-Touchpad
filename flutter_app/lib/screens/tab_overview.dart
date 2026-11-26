@@ -78,39 +78,43 @@ class TabOverview extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
+      // Scrolls: a sheet is capped at ~9/16 of the screen, and the list of
+      // kinds outgrows that on a phone in landscape.
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(24, 20, 24, 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'New tab',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(24, 20, 24, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'New tab',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
-            ),
-            for (final kind in tabs.available)
-              ListTile(
-                leading: Icon(kind.icon, color: Colors.white70),
-                title: Text(
-                  kind.label,
-                  style: const TextStyle(color: Colors.white),
+              for (final kind in tabs.available)
+                ListTile(
+                  leading: Icon(kind.icon, color: Colors.white70),
+                  title: Text(
+                    kind.label,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    tabs.open(kind);
+                    onClose();
+                  },
                 ),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  tabs.open(kind);
-                  onClose();
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
     );
