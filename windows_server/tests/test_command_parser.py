@@ -167,3 +167,24 @@ def test_bad_hotkey_dropped(parser, packet):
 def test_media_actions_dispatch(parser, name):
     parser.parse_and_execute({"type": "action", "name": name})
     assert parser._executor.calls == [(name, ())]
+
+
+# ── key_down / key_up (held keys) ────────────────────────────────────────────
+
+@pytest.mark.parametrize("ptype", ["key_down", "key_up"])
+def test_held_key_packets_dispatch(parser, ptype):
+    parser.parse_and_execute({"type": ptype, "key": "w"})
+    assert parser._executor.calls == [(ptype, ("w",))]
+
+
+@pytest.mark.parametrize("ptype", ["key_down", "key_up"])
+@pytest.mark.parametrize("packet", [
+    {"key": "W"},
+    {"key": "escape"},
+    {"key": 5},
+    {"key": None},
+    {},
+])
+def test_bad_held_key_packets_dropped(parser, ptype, packet):
+    parser.parse_and_execute({"type": ptype, **packet})
+    assert parser._executor.calls == []

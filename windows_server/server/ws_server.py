@@ -51,6 +51,10 @@ JSON frame format after auth (Flutter → Server)
   {"type":"hotkey",       "keys":[<str>, ...]}  // 1–4 distinct names from
                                      // server/keys.py:KEYS; pressed in
                                      // order, released in reverse
+  {"type":"key_down",     "key":<str>}   // hold a KEYS name; the phone repeats
+  {"type":"key_up",       "key":<str>}   // it every 0.5 s while held, and the
+                                         // PC releases a key not refreshed
+                                         // for 1.5 s
 
 Performance notes
 -----------------

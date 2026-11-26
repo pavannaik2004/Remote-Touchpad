@@ -30,6 +30,10 @@ Supported packet types
   {"type":"hotkey",       "keys":[<str>, ...]}  // 1–4 distinct names from
                                      // server/keys.py:KEYS; pressed in
                                      // order, released in reverse
+  {"type":"key_down",     "key":<str>}   // hold a KEYS name; the phone repeats
+  {"type":"key_up",       "key":<str>}   // it every 0.5 s while held, and the
+                                         // PC releases a key not refreshed
+                                         // for 1.5 s
 
 Design notes
 ------------
@@ -70,6 +74,8 @@ class CommandParser:
             "present":      self._handle_present,
             "laser":        self._handle_laser,
             "hotkey":       self._handle_hotkey,
+            "key_down":     self._handle_key_down,
+            "key_up":       self._handle_key_up,
         }
 
         # Named system actions dispatched through {"type":"action","name":"..."}
@@ -229,3 +235,22 @@ class CommandParser:
             self._executor.hotkey(list(names))
         else:
             self._log.warning("Bad hotkey packet: %r", p)
+
+    def _held_key(self, p: dict) -> str | None:
+        key = p.get("key")
+        if isinstance(key, str) and key in KEYS:
+            return key
+        self._log.warning("Bad %s packet: %r", p.get("type"), p)
+        return None
+
+    def _handle_key_down(self, p: dict) -> None:
+        """{"type":"key_down","key":<str>} — press, or refresh a held key."""
+        key = self._held_key(p)
+        if key is not None:
+            self._executor.key_down(key)
+
+    def _handle_key_up(self, p: dict) -> None:
+        """{"type":"key_up","key":<str>}"""
+        key = self._held_key(p)
+        if key is not None:
+            self._executor.key_up(key)

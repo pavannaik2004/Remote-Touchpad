@@ -52,6 +52,9 @@ enum ConnStatus { connecting, connected, reconnecting, unauthorized, disconnecte
 ///   {"type":"hotkey",       "keys":[<String>, ...]}  // 1–4 distinct names from the
 ///                                    // PC's server/keys.py; pressed in order,
 ///                                    // released in reverse
+///   {"type":"key_down",     "key":<String>}  // hold a key; re-sent every 0.5 s
+///   {"type":"key_up",       "key":<String>}  // while held. The PC releases a
+///                                    // key not refreshed for 1.5 s
 /// ```
 /// PC → phone frames after auth_ok arrive on [messages].
 ///
