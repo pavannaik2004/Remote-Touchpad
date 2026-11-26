@@ -183,3 +183,34 @@ def test_set_sensitivity_live(qtbot, ctrl, made):
     ctrl.set_sensitivity(2.0)
     assert made[-1].sensitivity == 2.0
     assert ctrl.settings.sensitivity == 2.0
+
+
+# ── Laser ────────────────────────────────────────────────────────────────────
+
+def test_laser_callback_reaches_gui_thread(qtbot, ctrl, made):
+    import threading
+    start_running(qtbot, ctrl)
+    with qtbot.waitSignal(ctrl.laser_changed, timeout=2000) as sig:
+        t = threading.Thread(target=made[-1].on_laser_change, args=(True,))
+        t.start()
+        t.join()
+    assert sig.args == [True]
+
+
+def test_stale_laser_on_dropped_but_off_forwarded(qtbot, ctrl, made):
+    start_running(qtbot, ctrl)
+    cb = made[-1].on_laser_change
+    ctrl.stop()
+    seen = []
+    ctrl.laser_changed.connect(seen.append)
+    cb(True)     # a late "on" from the stopped server must not show the dot
+    cb(False)    # a late "off" is harmless and always forwarded
+    qtbot.wait(100)
+    assert seen == [False]
+
+
+def test_stop_emits_laser_off(qtbot, ctrl):
+    start_running(qtbot, ctrl)
+    with qtbot.waitSignal(ctrl.laser_changed, timeout=2000) as sig:
+        ctrl.stop()
+    assert sig.args == [False]

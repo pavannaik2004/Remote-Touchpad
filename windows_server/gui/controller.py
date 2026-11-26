@@ -59,6 +59,7 @@ class ServerController(QObject):
     devices_changed = Signal()
     device_paired = Signal(str)      # device name
     error = Signal(str)
+    laser_changed = Signal(bool)     # the phone's Presentation tab laser
 
     # Server-thread → GUI-thread hops.
     _ready = Signal(int, int)        # generation, bound port
@@ -66,6 +67,7 @@ class ServerController(QObject):
     _sessions = Signal()
     _paired = Signal(str)
     _pin = Signal(str)
+    _laser = Signal(int, bool)       # generation, on
 
     def __init__(
         self,
@@ -104,6 +106,7 @@ class ServerController(QObject):
         self._sessions.connect(self.devices_changed)
         self._paired.connect(self._on_paired)
         self._pin.connect(self.pin_changed)
+        self._laser.connect(self._on_laser)
 
     # ── Properties ────────────────────────────────────────────────────────────
 
@@ -152,6 +155,7 @@ class ServerController(QObject):
         try:
             executor = self._executor_factory()
             executor.sensitivity = self._settings.sensitivity
+            executor.on_laser_change = lambda on: self._laser.emit(gen, on)
             thread = WebSocketServerThread(
                 CommandParser(executor), self._auth,
                 host=self._host, port=self._settings.port,
@@ -199,6 +203,9 @@ class ServerController(QObject):
                 self._executor.shutdown()
             except Exception as exc:
                 self._log.error("Error releasing executor: %s", exc)
+            # Directly, not via the executor's callback: the dot must go even
+            # if release_all() failed part-way.
+            self.laser_changed.emit(False)
         self._thread = self._broadcast = self._executor = None
         self._bound_port = None
 
@@ -225,6 +232,13 @@ class ServerController(QObject):
         self._set_state("error")
         self._log.error("Server failed to start: %s", message)
         self.error.emit(message)
+
+    def _on_laser(self, gen: int, on: bool) -> None:
+        # A late "on" from a stopped server must not show the dot; a late
+        # "off" is harmless, and dropping one could strand it on screen.
+        if on and gen != self._generation:
+            return
+        self.laser_changed.emit(on)
 
     def _on_paired(self, name: str) -> None:
         self.device_paired.emit(name)
