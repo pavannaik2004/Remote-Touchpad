@@ -115,4 +115,24 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(sent, [_down('space'), _up('space')]);
   });
+
+  // On a device, hiding the app disables frames *before* observers hear about
+  // it, so the shell's setState never rebuilds and the body is not dropped.
+  // The body must let go on its own, without waiting for a frame.
+  testWidgets('hiding the app releases held keys and stops the heartbeat',
+      (tester) async {
+    await pump(tester);
+    final g = await hold(tester, 'space');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(sent, [_down('space'), _up('space')]); // no pump needed
+    await tester.pump(const Duration(seconds: 2));
+    expect(sent, [_down('space'), _up('space')]); // no heartbeat while hidden
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await g.up();
+    await tester.pump();
+    expect(sent, [_down('space'), _up('space')]);
+  });
 }

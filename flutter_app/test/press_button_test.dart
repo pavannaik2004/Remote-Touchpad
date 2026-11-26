@@ -87,6 +87,19 @@ void main() {
     expect(ups, 0);
   });
 
+  testWidgets('hiding the app stops the repeat', (tester) async {
+    await tester.pumpWidget(button(repeat: true));
+    final g = await press(tester);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump(const Duration(seconds: 1));
+    expect(downs, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await g.up();
+  });
+
   testWidgets('dispose while held cancels the repeat', (tester) async {
     await tester.pumpWidget(button(repeat: true));
     await press(tester);

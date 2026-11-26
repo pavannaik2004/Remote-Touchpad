@@ -39,6 +39,22 @@ class _PressButtonState extends State<PressButton> {
   bool _pressed = false;
   Timer? _repeat;
 
+  /// Stops the repeat the moment the app is hidden. The shell drops the body
+  /// on hide, but on a device that rebuild can't happen (frames are off by
+  /// then), so the repeat would keep sending from the background.
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onHide: _stopRepeat);
+  }
+
+  void _stopRepeat() {
+    _repeat?.cancel();
+    _repeat = null;
+  }
+
   void _set(bool v) {
     if (_pressed != v) setState(() => _pressed = v);
   }
@@ -68,6 +84,7 @@ class _PressButtonState extends State<PressButton> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _repeat?.cancel();
     super.dispose();
   }

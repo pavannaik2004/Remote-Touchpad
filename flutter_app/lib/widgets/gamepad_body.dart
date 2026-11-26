@@ -43,7 +43,11 @@ List<String> gamepadKeys(GamepadLayout layout) {
 ///  * the timer runs only while a key is held;
 ///  * `dispose` releases everything synchronously — tab switch, ▦ overview
 ///    and the app being hidden all drop this body;
-///  * switching layout releases everything before the new keys appear.
+///  * switching layout releases everything before the new keys appear;
+///  * hiding the app releases everything at once. The shell also drops the
+///    body on hide, but on a device that rebuild can't run (frames are
+///    already off), so without this the heartbeat would keep a key held
+///    from the background.
 class GamepadBody extends StatefulWidget {
   const GamepadBody({super.key, required this.send, required this.tabs});
 
@@ -60,18 +64,25 @@ class _GamepadBodyState extends State<GamepadBody> {
   final _held = HeldKeys();
   Timer? _heartbeat;
   late GamepadLayout _layout;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     _layout = widget.tabs.gamepadLayout;
+    _lifecycle = AppLifecycleListener(onHide: _releaseAll);
   }
 
   @override
   void dispose() {
-    _heartbeat?.cancel();
-    _sendAll(_held.releaseAll());
+    _lifecycle.dispose();
+    _releaseAll();
     super.dispose();
+  }
+
+  void _releaseAll() {
+    _sendAll(_held.releaseAll());
+    _syncTimer();
   }
 
   void _sendAll(List<Map<String, dynamic>> packets) {
@@ -103,8 +114,7 @@ class _GamepadBodyState extends State<GamepadBody> {
 
   void _setLayout(GamepadLayout layout) {
     if (layout == _layout) return;
-    _sendAll(_held.releaseAll());
-    _syncTimer();
+    _releaseAll();
     widget.tabs.setGamepadLayout(layout);
     setState(() => _layout = layout);
   }
