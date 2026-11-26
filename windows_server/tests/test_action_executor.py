@@ -433,3 +433,73 @@ def test_system_actions_send_the_right_hotkey(ex, monkeypatch, method, expected)
     monkeypatch.setattr(ae.pyautogui, "hotkey", lambda *keys: sent.append(keys))
     getattr(ex, method)()
     assert sent == [expected]
+
+
+# ── Presentation keys and the laser flag ─────────────────────────────────────
+
+@pytest.fixture
+def pressed(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ae.pyautogui, "press", lambda key: sent.append(("press", key)))
+    monkeypatch.setattr(ae.pyautogui, "hotkey", lambda *k: sent.append(("hotkey", *k)))
+    return sent
+
+
+@pytest.mark.parametrize("action,expected", [
+    ("next", ("press", "right")),
+    ("prev", ("press", "left")),
+    ("end", ("press", "esc")),
+    ("black", ("press", "b")),
+])
+def test_present_maps_keys(ex, pressed, action, expected):
+    ex.present(action)
+    assert pressed == [expected]
+
+
+@pytest.mark.parametrize("app,expected", [
+    ("powerpoint", ("press", "f5")),
+    ("slides", ("hotkey", "ctrl", "f5")),   # plain F5 would reload the browser tab
+    ("other", ("press", "f5")),
+])
+def test_start_picks_key_by_foreground_app(ex, pressed, monkeypatch, app, expected):
+    monkeypatch.setattr(ae, "foreground_app", lambda: app)
+    ex.present("start")
+    assert pressed == [expected]
+
+
+def test_start_falls_back_to_f5_when_detection_raises(ex, pressed, monkeypatch):
+    def boom():
+        raise OSError("access denied")
+    monkeypatch.setattr(ae, "foreground_app", boom)
+    ex.present("start")
+    assert pressed == [("press", "f5")]
+
+
+def test_present_unknown_action_presses_nothing(ex, pressed):
+    ex.present("rewind")
+    assert pressed == []
+
+
+def test_set_laser_calls_back_only_on_change(ex):
+    seen = []
+    ex.on_laser_change = seen.append
+    ex.set_laser(True)
+    ex.set_laser(True)
+    ex.set_laser(False)
+    assert seen == [True, False]
+    assert ex.laser_on is False
+
+
+def test_set_laser_without_callback_does_not_raise(ex):
+    ex.set_laser(True)
+    assert ex.laser_on is True
+    ex.set_laser(False)
+
+
+def test_release_all_turns_laser_off(ex):
+    seen = []
+    ex.on_laser_change = seen.append
+    ex.set_laser(True)
+    ex.release_all()
+    assert seen == [True, False]
+    assert ex.laser_on is False

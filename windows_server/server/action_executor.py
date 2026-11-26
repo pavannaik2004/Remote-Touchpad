@@ -44,11 +44,13 @@ import ctypes.wintypes
 import math
 import threading
 import time
+from typing import Callable, Optional
 
 import pyautogui
 import keyboard
 
 import config
+from server.foreground import foreground_app
 from utils.logger import get_logger
 
 # Configure pyautogui for minimum latency
@@ -73,6 +75,12 @@ _ZOOM_STEP = 0.10
 # If no zoom update arrives for this long, release Ctrl. Guards against a
 # client that drops mid-pinch leaving Ctrl held down.
 _ZOOM_IDLE_TIMEOUT = 0.4
+
+# ── Presentation ──────────────────────────────────────────────────────────────
+PRESENT_ACTIONS = frozenset({"next", "prev", "start", "end", "black"})
+# Arrows, Esc and B behave the same in PowerPoint and Google Slides. "start"
+# is absent: its key depends on the foreground app (see present()).
+_PRESENT_KEYS = {"next": "right", "prev": "left", "end": "esc", "black": "b"}
 
 
 def _raw_move(dx: int, dy: int) -> None:
@@ -124,6 +132,13 @@ class ActionExecutor:
         self._zoom_accum: float = 0.0
         self._zoom_last_update: float = 0.0
         self._zoom_logging_suppressed: bool = False
+
+        # ── Laser pointer (drawn by the GUI's overlay, never touched here) ──
+        # The GUI sets on_laser_change; headless main.py leaves it None.
+        self.on_laser_change: Optional[Callable[[bool], None]] = None
+        self._laser_lock = threading.Lock()
+        self._laser_on: bool = False
+        self._laser_warned: bool = False
 
         self._move_lock = threading.Lock()
         self._loop_running = True
@@ -423,6 +438,57 @@ class ActionExecutor:
         except Exception as exc:
             self._log.error("drag_end() failed: %s", exc)
 
+    # ── Presentation ─────────────────────────────────────────────────────────
+
+    def present(self, action: str) -> None:
+        """Press the slide-control key for ``action`` (see PRESENT_ACTIONS)."""
+        try:
+            if action == "start":
+                try:
+                    app = foreground_app()
+                except Exception:
+                    app = "other"
+                # F5 in a browser reloads the tab; Google Slides presents on Ctrl+F5.
+                if app == "slides":
+                    pyautogui.hotkey("ctrl", "f5")
+                else:
+                    pyautogui.press("f5")
+                return
+            key = _PRESENT_KEYS.get(action)
+            if key is None:
+                self._log.warning("Unknown present action: %r", action)
+                return
+            pyautogui.press(key)
+        except Exception as exc:
+            self._log.error("present(%r) failed: %s", action, exc)
+
+    @property
+    def laser_on(self) -> bool:
+        return self._laser_on
+
+    def set_laser(self, on: bool) -> None:
+        """Record the laser flag and tell the GUI's overlay when it changes.
+
+        The callback runs outside the lock: it only re-emits a Qt signal, but
+        nothing a callback does should be able to deadlock the executor.
+        """
+        with self._laser_lock:
+            if on == self._laser_on:
+                return
+            self._laser_on = on
+            callback = self.on_laser_change
+            warn = callback is None and on and not self._laser_warned
+            if warn:
+                self._laser_warned = True
+        if warn:
+            self._log.warning("Laser pointer requested, but the laser overlay "
+                              "is not available (headless server).")
+        if callback is not None:
+            try:
+                callback(on)
+            except Exception as exc:
+                self._log.error("on_laser_change(%r) failed: %s", on, exc)
+
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
     def release_all(self) -> None:
@@ -439,6 +505,7 @@ class ActionExecutor:
             self._pending_dx = self._pending_dy = 0.0
             self._pending_scroll_x = self._pending_scroll_y = 0.0
             self._scroll_vx = self._scroll_vy = 0.0
+        self.set_laser(False)   # a dropped phone must not leave the dot on screen
         self._log.info("All held inputs released.")
 
     def shutdown(self) -> None:
