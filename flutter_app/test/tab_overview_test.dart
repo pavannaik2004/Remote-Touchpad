@@ -76,6 +76,7 @@ void main() {
 
   testWidgets('New tab is hidden once every kind is open', (tester) async {
     tabs.open(TabKind.airMouse);
+    tabs.open(TabKind.presentation);
     await pump(tester);
     expect(find.byKey(_newTab), findsNothing);
   });

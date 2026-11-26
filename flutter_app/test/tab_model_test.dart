@@ -16,7 +16,7 @@ void main() {
     final c = await _controller();
     expect(c.tabs, [TabKind.touchpad]);
     expect(c.active, TabKind.touchpad);
-    expect(c.available, [TabKind.airMouse]);
+    expect(c.available, [TabKind.airMouse, TabKind.presentation]);
   });
 
   test('open appends, selects, and is idempotent', () async {
@@ -25,7 +25,7 @@ void main() {
     c.open(TabKind.airMouse);
     expect(c.tabs, [TabKind.touchpad, TabKind.airMouse]);
     expect(c.active, TabKind.airMouse);
-    expect(c.available, isEmpty);
+    expect(c.available, [TabKind.presentation]);
   });
 
   test('select switches between open tabs', () async {
@@ -93,14 +93,14 @@ void main() {
 
   test('unknown and duplicate kinds in prefs are dropped', () async {
     final c = await _controller({
-      'tabs.open': ['presentation', 'airMouse', 'airMouse'],
-      'tabs.active': 'presentation',
+      'tabs.open': ['media', 'airMouse', 'airMouse'],
+      'tabs.active': 'media',
     });
     expect(c.tabs, [TabKind.airMouse]);
     expect(c.active, TabKind.airMouse);
 
     final d = await _controller({
-      'tabs.open': ['presentation'],
+      'tabs.open': ['media'],
     });
     expect(d.tabs, [TabKind.touchpad]);
     expect(d.active, TabKind.touchpad);
@@ -135,5 +135,26 @@ void main() {
 
     c.open(TabKind.airMouse);
     expect(calls, 1);
+  });
+
+  test('laserOn defaults to true and persists', () async {
+    final c = await _controller();
+    expect(c.laserOn, isTrue);
+    c.setLaserOn(false);
+    expect(c.laserOn, isFalse);
+    expect((await _restart()).laserOn, isFalse);
+  });
+
+  test('corrupt laser pref reads as true', () async {
+    final c = await _controller({'presentation.laser': 'yes'});
+    expect(c.laserOn, isTrue);
+  });
+
+  test('presentation tab restores after restart', () async {
+    final c = await _controller();
+    c.open(TabKind.presentation);
+    final r = await _restart();
+    expect(r.tabs, contains(TabKind.presentation));
+    expect(r.active, TabKind.presentation);
   });
 }

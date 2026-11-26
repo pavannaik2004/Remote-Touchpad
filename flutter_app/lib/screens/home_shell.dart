@@ -196,6 +196,7 @@ class _HomeShellState extends State<HomeShell> {
           send: _send,
           sensitivity: sensitivity,
         ),
+      TabKind.presentation => const SizedBox.expand(),
     };
   }
 

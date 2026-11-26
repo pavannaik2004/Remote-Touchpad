@@ -23,6 +23,14 @@ enum TabKind {
     maxSensitivity: 3.0,
     sensitivityDivisions: 28,
     defaultSensitivity: 1.5,
+  ),
+  presentation(
+    label: 'Presentation',
+    icon: Icons.slideshow,
+    minSensitivity: 0.3,
+    maxSensitivity: 3.0,
+    sensitivityDivisions: 27,
+    defaultSensitivity: 1.5,
   );
 
   const TabKind({
@@ -61,6 +69,7 @@ class TabsController extends ChangeNotifier {
 
   static const _openKey = 'tabs.open';
   static const _activeKey = 'tabs.active';
+  static const _laserKey = 'presentation.laser';
   static const _default = TabKind.touchpad;
   static String _sensitivityKey(TabKind kind) => 'sensitivity.${kind.name}';
 
@@ -124,6 +133,20 @@ class TabsController extends ChangeNotifier {
     final clamped = value.clamp(kind.minSensitivity, kind.maxSensitivity);
     if (clamped == sensitivity(kind)) return;
     unawaited(_prefs.setDouble(_sensitivityKey(kind), clamped));
+    notifyListeners();
+  }
+
+  /// Whether the Presentation tab's laser is on. Defaults to on; a stored
+  /// value that isn't a bool (hand-edited, older build) reads as on rather
+  /// than throwing.
+  bool get laserOn {
+    final v = _prefs.get(_laserKey);
+    return v is bool ? v : true;
+  }
+
+  void setLaserOn(bool on) {
+    if (on == laserOn) return;
+    unawaited(_prefs.setBool(_laserKey, on));
     notifyListeners();
   }
 
