@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../models/tab_model.dart';
 import '../theme.dart';
+import 'press_button.dart';
 import 'touchpad_surface.dart';
 
 /// The Presentation tab: the ordinary touchpad on top (it moves the cursor,
@@ -102,7 +103,7 @@ class _PresentationBodyState extends State<PresentationBody> {
         _small('black', Icons.stop, 'Black'),
         _small('end', Icons.close, 'Esc'),
         Expanded(
-          child: _PressButton(
+          child: PressButton(
             key: const Key('present.laser'),
             onDown: _toggleLaser,
             color: _laserOn ? Colors.redAccent : AppTheme.card,
@@ -132,7 +133,7 @@ class _PresentationBodyState extends State<PresentationBody> {
   }
 
   Widget _small(String action, IconData icon, String label) => Expanded(
-        child: _PressButton(
+        child: PressButton(
           key: Key('present.$action'),
           onDown: () {
             HapticFeedback.selectionClick();
@@ -144,7 +145,7 @@ class _PresentationBodyState extends State<PresentationBody> {
       );
 
   Widget _big(String action, IconData icon, String label) => Expanded(
-        child: _PressButton(
+        child: PressButton(
           key: Key('present.$action'),
           onDown: () {
             HapticFeedback.mediumImpact();
@@ -174,61 +175,4 @@ class _PresentationBodyState extends State<PresentationBody> {
           Text(text, style: TextStyle(color: color, fontSize: 11)),
         ],
       );
-}
-
-/// A button that fires on touch *down*, so a slide changes the instant the
-/// finger lands, with no tap-recognizer delay. It shows a pressed state.
-class _PressButton extends StatefulWidget {
-  const _PressButton({
-    super.key,
-    required this.onDown,
-    required this.color,
-    required this.child,
-  });
-
-  final VoidCallback onDown;
-  final Color color;
-  final Widget child;
-
-  @override
-  State<_PressButton> createState() => _PressButtonState();
-}
-
-class _PressButtonState extends State<_PressButton> {
-  bool _pressed = false;
-
-  void _set(bool v) {
-    if (_pressed != v) setState(() => _pressed = v);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(2),
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) {
-          _set(true);
-          widget.onDown();
-        },
-        onPointerUp: (_) => _set(false),
-        onPointerCancel: (_) => _set(false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 80),
-          decoration: BoxDecoration(
-            color: _pressed
-                ? Color.lerp(widget.color, Colors.white, 0.15)
-                : widget.color,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.divider),
-          ),
-          // Scale labels down rather than overflow on small screens or
-          // with a large system font size.
-          child: Center(
-            child: FittedBox(fit: BoxFit.scaleDown, child: widget.child),
-          ),
-        ),
-      ),
-    );
-  }
 }
