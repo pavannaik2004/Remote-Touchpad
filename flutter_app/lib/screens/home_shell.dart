@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../models/shortcuts_store.dart';
 import '../models/tab_model.dart';
 import '../services/websocket_service.dart';
 import '../theme.dart';
@@ -12,6 +13,7 @@ import '../widgets/keyboard_panel.dart';
 import '../widgets/media_body.dart';
 import '../widgets/presentation_body.dart';
 import '../widgets/sensitivity_sheet.dart';
+import '../widgets/shortcuts_body.dart';
 import '../widgets/touchpad_surface.dart';
 import 'connect_screen.dart';
 import 'tab_overview.dart';
@@ -29,11 +31,13 @@ class HomeShell extends StatefulWidget {
     required this.wsService,
     required this.serverIp,
     required this.tabs,
+    required this.shortcuts,
   });
 
   final WebSocketService wsService;
   final String serverIp;
   final TabsController tabs;
+  final ShortcutsStore shortcuts;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -209,6 +213,11 @@ class _HomeShellState extends State<HomeShell> {
       TabKind.media => MediaBody(
           key: const ValueKey(TabKind.media),
           send: _send,
+        ),
+      TabKind.shortcuts => ShortcutsBody(
+          key: const ValueKey(TabKind.shortcuts),
+          send: _send,
+          store: widget.shortcuts,
         ),
     };
   }

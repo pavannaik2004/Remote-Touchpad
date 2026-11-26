@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/shortcuts_store.dart';
 import '../models/tab_model.dart';
 import '../services/websocket_service.dart';
 import '../services/udp_discovery_service.dart';
@@ -124,7 +125,9 @@ class _ConnectScreenState extends State<ConnectScreen>
       try {
         await _wsService.connect(ip, port, pin: pin);
         await _savePrefs(ip, port);
-        final tabs = TabsController(await SharedPreferences.getInstance());
+        final prefs = await SharedPreferences.getInstance();
+        final tabs = TabsController(prefs);
+        final shortcuts = ShortcutsStore(prefs);
         HapticFeedback.mediumImpact();
         if (mounted) {
           _udpService.stop();
@@ -134,6 +137,7 @@ class _ConnectScreenState extends State<ConnectScreen>
                 wsService: _wsService,
                 serverIp: ip,
                 tabs: tabs,
+                shortcuts: shortcuts,
               ),
             ),
           );

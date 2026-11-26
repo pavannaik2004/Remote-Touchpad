@@ -1,19 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:remote_touchpad/models/shortcuts_store.dart';
 import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
 import 'package:remote_touchpad/widgets/media_body.dart';
 import 'package:remote_touchpad/widgets/presentation_body.dart';
+import 'package:remote_touchpad/widgets/shortcuts_body.dart';
 import 'package:remote_touchpad/widgets/touchpad_surface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   late TabsController tabs;
+  late ShortcutsStore shortcuts;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    tabs = TabsController(await SharedPreferences.getInstance());
+    final prefs = await SharedPreferences.getInstance();
+    tabs = TabsController(prefs);
+    shortcuts = ShortcutsStore(prefs);
   });
 
   Future<void> pumpShell(WidgetTester tester) => tester.pumpWidget(
@@ -22,6 +27,7 @@ void main() {
             wsService: WebSocketService(),
             serverIp: '192.168.1.10',
             tabs: tabs,
+            shortcuts: shortcuts,
           ),
         ),
       );
@@ -89,6 +95,15 @@ void main() {
     tabs.open(TabKind.media);
     await pumpShell(tester);
     expect(find.byType(MediaBody), findsOneWidget);
+    expect(find.byTooltip('Sensitivity'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('shortcuts tab builds ShortcutsBody and hides sensitivity',
+      (tester) async {
+    tabs.open(TabKind.shortcuts);
+    await pumpShell(tester);
+    expect(find.byType(ShortcutsBody), findsOneWidget);
     expect(find.byTooltip('Sensitivity'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });

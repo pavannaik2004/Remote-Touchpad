@@ -32,7 +32,12 @@ enum TabKind {
     sensitivityDivisions: 27,
     defaultSensitivity: 1.5,
   ),
-  media(label: 'Media', icon: Icons.music_note, movesCursor: false);
+  media(label: 'Media', icon: Icons.music_note, movesCursor: false),
+  shortcuts(
+    label: 'Shortcuts',
+    icon: Icons.keyboard_command_key,
+    movesCursor: false,
+  );
 
   const TabKind({
     required this.label,
