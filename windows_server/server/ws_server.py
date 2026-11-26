@@ -42,10 +42,15 @@ JSON frame format after auth (Flutter → Server)
   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
                                   "volume_up"|"volume_down"|"mute"|
                                   "app_prev"|"app_next"|"task_view"|
-                                  "desktop_prev"|"desktop_next"}
+                                  "desktop_prev"|"desktop_next"|
+                                  "media_play_pause"|"media_next"|
+                                  "media_prev"|"media_stop"}
   {"type":"drag",         "state":"start"|"end"}
   {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
   {"type":"laser",        "on":<bool>}
+  {"type":"hotkey",       "keys":[<str>, ...]}  // 1–4 distinct names from
+                                     // server/keys.py:KEYS; pressed in
+                                     // order, released in reverse
 
 Performance notes
 -----------------

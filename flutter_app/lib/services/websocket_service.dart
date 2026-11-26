@@ -43,10 +43,15 @@ enum ConnStatus { connecting, connected, reconnecting, unauthorized, disconnecte
 ///   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
 ///                                    "volume_up"|"volume_down"|"mute"|
 ///                                    "app_prev"|"app_next"|"task_view"|
-///                                    "desktop_prev"|"desktop_next"}
+///                                    "desktop_prev"|"desktop_next"|
+///                                    "media_play_pause"|"media_next"|
+///                                    "media_prev"|"media_stop"}
 ///   {"type":"drag",         "state":"start"|"end"}
 ///   {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
 ///   {"type":"laser",        "on":<bool>}
+///   {"type":"hotkey",       "keys":[<String>, ...]}  // 1–4 distinct names from the
+///                                    // PC's server/keys.py; pressed in order,
+///                                    // released in reverse
 /// ```
 /// PC → phone frames after auth_ok arrive on [messages].
 ///

@@ -514,3 +514,39 @@ def test_release_all_can_keep_the_laser(ex):
     ex.release_all(release_laser=False)
     assert ex.laser_on is True
     assert seen == [True]
+
+
+# ── Hotkeys and media keys ───────────────────────────────────────────────────
+
+@pytest.fixture
+def combos(monkeypatch):
+    sent = []
+    monkeypatch.setattr(ae.key_input, "combo", lambda names: sent.append(list(names)))
+    return sent
+
+
+def test_hotkey_sends_one_combo(ex, combos):
+    ex.hotkey(["ctrl", "c"])
+    assert combos == [["ctrl", "c"]]
+
+
+def test_hotkey_swallows_injection_errors(ex, monkeypatch):
+    def boom(names):
+        raise OSError("SendInput injected nothing")
+
+    monkeypatch.setattr(ae.key_input, "combo", boom)
+    ex.hotkey(["ctrl", "c"])   # must not raise
+
+
+@pytest.mark.parametrize(
+    "method, key",
+    [
+        ("media_play_pause", "play/pause media"),
+        ("media_next", "next track"),
+        ("media_prev", "previous track"),
+        ("media_stop", "stop media"),
+    ],
+)
+def test_media_actions_press_the_media_key(ex, keys, method, key):
+    getattr(ex, method)()
+    assert keys == [("tap", key)]

@@ -21,10 +21,15 @@ Supported packet types
   {"type":"action",       "name":"alt_tab"|"win_d"|"enter"|"backspace"|
                                    "volume_up"|"volume_down"|"mute"|
                                    "app_prev"|"app_next"|"task_view"|
-                                   "desktop_prev"|"desktop_next"}
+                                   "desktop_prev"|"desktop_next"|
+                                   "media_play_pause"|"media_next"|
+                                   "media_prev"|"media_stop"}
   {"type":"drag",         "state":"start"|"end"}
   {"type":"present",      "action":"next"|"prev"|"start"|"end"|"black"}
   {"type":"laser",        "on":<bool>}
+  {"type":"hotkey",       "keys":[<str>, ...]}  // 1–4 distinct names from
+                                     // server/keys.py:KEYS; pressed in
+                                     // order, released in reverse
 
 Design notes
 ------------
@@ -40,7 +45,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from server.action_executor import PRESENT_ACTIONS, ActionExecutor
+from server.action_executor import HOTKEY_MAX_KEYS, PRESENT_ACTIONS, ActionExecutor
+from server.keys import KEYS
 from utils.logger import get_logger
 
 
@@ -63,6 +69,7 @@ class CommandParser:
             "drag":         self._handle_drag,
             "present":      self._handle_present,
             "laser":        self._handle_laser,
+            "hotkey":       self._handle_hotkey,
         }
 
         # Named system actions dispatched through {"type":"action","name":"..."}
@@ -79,6 +86,10 @@ class CommandParser:
             "task_view":    ex.task_view,
             "desktop_prev": ex.desktop_prev,
             "desktop_next": ex.desktop_next,
+            "media_play_pause": ex.media_play_pause,
+            "media_next":       ex.media_next,
+            "media_prev":       ex.media_prev,
+            "media_stop":       ex.media_stop,
         }
 
         self._log.info(
@@ -204,3 +215,17 @@ class CommandParser:
             self._executor.set_laser(on)
         else:
             self._log.warning("Bad laser packet (on must be a bool): %r", p)
+
+    def _handle_hotkey(self, p: dict) -> None:
+        """{"type":"hotkey","keys":[<str>, ...]} — 1–HOTKEY_MAX_KEYS distinct
+        names, each exactly as spelled in server/keys.py:KEYS."""
+        names = p.get("keys")
+        if (
+            isinstance(names, list)
+            and 1 <= len(names) <= HOTKEY_MAX_KEYS
+            and all(isinstance(n, str) and n in KEYS for n in names)
+            and len(set(names)) == len(names)
+        ):
+            self._executor.hotkey(list(names))
+        else:
+            self._log.warning("Bad hotkey packet: %r", p)

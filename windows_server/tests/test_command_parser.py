@@ -135,3 +135,34 @@ def test_disconnect_releases_laser_by_default(parser):
 def test_disconnect_can_keep_the_laser(parser):
     parser.on_client_disconnected(keep_laser=True)
     assert parser._executor.calls == [("release_all", (), {"release_laser": False})]
+
+
+# ── hotkey + media actions ───────────────────────────────────────────────────
+
+def test_hotkey_dispatches(parser):
+    parser.parse_and_execute({"type": "hotkey", "keys": ["ctrl", "shift", "t"]})
+    assert parser._executor.calls == [("hotkey", (["ctrl", "shift", "t"],))]
+
+
+@pytest.mark.parametrize("packet", [
+    {"type": "hotkey", "keys": []},
+    {"type": "hotkey", "keys": ["ctrl", "shift", "alt", "win", "t"]},
+    {"type": "hotkey", "keys": ["ctrl", "ctrl"]},
+    {"type": "hotkey", "keys": ["Ctrl", "c"]},
+    {"type": "hotkey", "keys": ["escape"]},
+    {"type": "hotkey", "keys": ["sleep"]},
+    {"type": "hotkey", "keys": "ctrl+c"},
+    {"type": "hotkey", "keys": [1]},
+    {"type": "hotkey"},
+])
+def test_bad_hotkey_dropped(parser, packet):
+    parser.parse_and_execute(packet)
+    assert parser._executor.calls == []
+
+
+@pytest.mark.parametrize(
+    "name", ["media_play_pause", "media_next", "media_prev", "media_stop"]
+)
+def test_media_actions_dispatch(parser, name):
+    parser.parse_and_execute({"type": "action", "name": name})
+    assert parser._executor.calls == [(name, ())]

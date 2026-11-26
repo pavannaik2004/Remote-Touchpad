@@ -31,6 +31,8 @@ desktop_prev()       – Ctrl + Win + Left (switch to previous virtual desktop)
 volume_up()          – media volume up
 volume_down()        – media volume down
 mute()               – media mute toggle
+media_play_pause()   – media play/pause key (also media_next/_prev/_stop)
+hotkey(names)        – press a combo of keys.KEYS names, release in reverse
 drag_start()         – hold primary mouse button
 drag_end()           – release primary mouse button
 release_all()        – release every held input (Ctrl, mouse button, pending
@@ -50,6 +52,7 @@ import pyautogui
 import keyboard
 
 import config
+from server import keys as key_input
 from server.foreground import foreground_app
 from utils.logger import get_logger
 
@@ -78,6 +81,9 @@ _ZOOM_IDLE_TIMEOUT = 0.4
 
 # ── Presentation ──────────────────────────────────────────────────────────────
 PRESENT_ACTIONS = frozenset({"next", "prev", "start", "end", "black"})
+
+# Most keys one {"type":"hotkey"} packet may press together.
+HOTKEY_MAX_KEYS = 4
 # Arrows, Esc and B behave the same in PowerPoint and Google Slides. "start"
 # is absent: its key depends on the foreground app (see present()).
 _PRESENT_KEYS = {"next": "right", "prev": "left", "end": "esc", "black": "b"}
@@ -421,6 +427,33 @@ class ActionExecutor:
             keyboard.press_and_release("volume mute")
         except Exception as exc:
             self._log.error("mute() failed: %s", exc)
+
+    def media_play_pause(self) -> None:
+        self._media_key("play/pause media")
+
+    def media_next(self) -> None:
+        self._media_key("next track")
+
+    def media_prev(self) -> None:
+        self._media_key("previous track")
+
+    def media_stop(self) -> None:
+        self._media_key("stop media")
+
+    def _media_key(self, key: str) -> None:
+        try:
+            keyboard.press_and_release(key)
+        except Exception as exc:
+            self._log.error("media key %r failed: %s", key, exc)
+
+    # ── Hotkeys ──────────────────────────────────────────────────────────────
+
+    def hotkey(self, names: list[str]) -> None:
+        """Press ``names`` together and release them (names from keys.KEYS)."""
+        try:
+            key_input.combo(names)
+        except Exception as exc:
+            self._log.error("hotkey(%r) failed: %s", names, exc)
 
     # ── Drag ─────────────────────────────────────────────────────────────────
 
