@@ -16,7 +16,8 @@ void main() {
     final c = await _controller();
     expect(c.tabs, [TabKind.touchpad]);
     expect(c.active, TabKind.touchpad);
-    expect(c.available, [TabKind.airMouse, TabKind.presentation]);
+    expect(c.available,
+        TabKind.values.where((k) => k != TabKind.touchpad).toList());
   });
 
   test('open appends, selects, and is idempotent', () async {
@@ -25,7 +26,11 @@ void main() {
     c.open(TabKind.airMouse);
     expect(c.tabs, [TabKind.touchpad, TabKind.airMouse]);
     expect(c.active, TabKind.airMouse);
-    expect(c.available, [TabKind.presentation]);
+    expect(
+        c.available,
+        TabKind.values
+            .where((k) => k != TabKind.touchpad && k != TabKind.airMouse)
+            .toList());
   });
 
   test('select switches between open tabs', () async {
@@ -93,14 +98,14 @@ void main() {
 
   test('unknown and duplicate kinds in prefs are dropped', () async {
     final c = await _controller({
-      'tabs.open': ['media', 'airMouse', 'airMouse'],
-      'tabs.active': 'media',
+      'tabs.open': ['teleport', 'airMouse', 'airMouse'],
+      'tabs.active': 'teleport',
     });
     expect(c.tabs, [TabKind.airMouse]);
     expect(c.active, TabKind.airMouse);
 
     final d = await _controller({
-      'tabs.open': ['media'],
+      'tabs.open': ['teleport'],
     });
     expect(d.tabs, [TabKind.touchpad]);
     expect(d.active, TabKind.touchpad);
@@ -156,5 +161,20 @@ void main() {
     final r = await _restart();
     expect(r.tabs, contains(TabKind.presentation));
     expect(r.active, TabKind.presentation);
+  });
+
+  test('only cursor tabs have a sensitivity', () async {
+    expect(TabKind.touchpad.movesCursor, isTrue);
+    expect(TabKind.airMouse.movesCursor, isTrue);
+    expect(TabKind.presentation.movesCursor, isTrue);
+    expect(TabKind.media.movesCursor, isFalse);
+  });
+
+  test('media tab restores after restart', () async {
+    final c = await _controller();
+    c.open(TabKind.media);
+    final r = await _restart();
+    expect(r.tabs, contains(TabKind.media));
+    expect(r.active, TabKind.media);
   });
 }

@@ -31,19 +31,25 @@ enum TabKind {
     maxSensitivity: 3.0,
     sensitivityDivisions: 27,
     defaultSensitivity: 1.5,
-  );
+  ),
+  media(label: 'Media', icon: Icons.music_note, movesCursor: false);
 
   const TabKind({
     required this.label,
     required this.icon,
-    required this.minSensitivity,
-    required this.maxSensitivity,
-    required this.sensitivityDivisions,
-    required this.defaultSensitivity,
+    this.movesCursor = true,
+    this.minSensitivity = 0.3,
+    this.maxSensitivity = 3.0,
+    this.sensitivityDivisions = 27,
+    this.defaultSensitivity = 1.5,
   });
 
   final String label;
   final IconData icon;
+
+  /// False for button-only tabs: they have no cursor, so the shell hides
+  /// the ⚙ sensitivity button and the sensitivity fields go unused.
+  final bool movesCursor;
   final double minSensitivity;
   final double maxSensitivity;
   final int sensitivityDivisions;

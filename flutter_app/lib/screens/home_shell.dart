@@ -9,6 +9,7 @@ import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../widgets/air_mouse_body.dart';
 import '../widgets/keyboard_panel.dart';
+import '../widgets/media_body.dart';
 import '../widgets/presentation_body.dart';
 import '../widgets/sensitivity_sheet.dart';
 import '../widgets/touchpad_surface.dart';
@@ -145,6 +146,7 @@ class _HomeShellState extends State<HomeShell> {
                     _StatusBar(
                       connected: _connected,
                       serverIp: widget.serverIp,
+                      showSettings: _tabs.active.movesCursor,
                       onSettings: _showSensitivity,
                     ),
                     Expanded(
@@ -204,6 +206,10 @@ class _HomeShellState extends State<HomeShell> {
           connected: _connected,
           tabs: _tabs,
         ),
+      TabKind.media => MediaBody(
+          key: const ValueKey(TabKind.media),
+          send: _send,
+        ),
     };
   }
 
@@ -233,11 +239,13 @@ class _StatusBar extends StatelessWidget {
   const _StatusBar({
     required this.connected,
     required this.serverIp,
+    required this.showSettings,
     required this.onSettings,
   });
 
   final bool connected;
   final String serverIp;
+  final bool showSettings;
   final VoidCallback onSettings;
 
   @override
@@ -262,11 +270,12 @@ class _StatusBar extends StatelessWidget {
             style: const TextStyle(color: Colors.white54, fontSize: 12),
           ),
           const Spacer(),
-          IconButton(
-            icon: const Icon(Icons.tune, size: 20, color: Colors.white54),
-            tooltip: 'Sensitivity',
-            onPressed: onSettings,
-          ),
+          if (showSettings)
+            IconButton(
+              icon: const Icon(Icons.tune, size: 20, color: Colors.white54),
+              tooltip: 'Sensitivity',
+              onPressed: onSettings,
+            ),
         ],
       ),
     );

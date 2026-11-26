@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
+import 'package:remote_touchpad/widgets/media_body.dart';
 import 'package:remote_touchpad/widgets/presentation_body.dart';
 import 'package:remote_touchpad/widgets/touchpad_surface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -74,6 +75,21 @@ void main() {
     await tester.pump();
     expect(find.byType(PresentationBody), findsNothing);
 
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('touchpad tab offers sensitivity', (tester) async {
+    await pumpShell(tester);
+    expect(find.byTooltip('Sensitivity'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('media tab builds MediaBody and hides sensitivity',
+      (tester) async {
+    tabs.open(TabKind.media);
+    await pumpShell(tester);
+    expect(find.byType(MediaBody), findsOneWidget);
+    expect(find.byTooltip('Sensitivity'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 }
