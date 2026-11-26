@@ -4,6 +4,7 @@ import 'package:remote_touchpad/models/shortcuts_store.dart';
 import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
+import 'package:remote_touchpad/widgets/gamepad_body.dart';
 import 'package:remote_touchpad/widgets/media_body.dart';
 import 'package:remote_touchpad/widgets/numpad_body.dart';
 import 'package:remote_touchpad/widgets/presentation_body.dart';
@@ -115,6 +116,21 @@ void main() {
     await pumpShell(tester);
     expect(find.byType(ShortcutsBody), findsOneWidget);
     expect(find.byTooltip('Sensitivity'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('gamepad tab builds GamepadBody; hiding the app drops it',
+      (tester) async {
+    tabs.open(TabKind.gamepad);
+    await pumpShell(tester);
+    expect(find.byType(GamepadBody), findsOneWidget);
+    expect(find.byTooltip('Sensitivity'), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(find.byType(GamepadBody), findsNothing);
+
     await tester.pumpWidget(const SizedBox());
   });
 }

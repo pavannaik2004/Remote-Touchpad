@@ -76,6 +76,17 @@ void main() {
     await g.up();
   });
 
+  testWidgets('lifting after the button was removed does nothing',
+      (tester) async {
+    await tester.pumpWidget(button());
+    final g = await press(tester);
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await g.up(); // still routed to the removed button's Listener
+    await tester.pump();
+    expect(ups, 0);
+  });
+
   testWidgets('dispose while held cancels the repeat', (tester) async {
     await tester.pumpWidget(button(repeat: true));
     await press(tester);

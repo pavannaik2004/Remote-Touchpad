@@ -9,6 +9,7 @@ import '../models/tab_model.dart';
 import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../widgets/air_mouse_body.dart';
+import '../widgets/gamepad_body.dart';
 import '../widgets/keyboard_panel.dart';
 import '../widgets/media_body.dart';
 import '../widgets/numpad_body.dart';
@@ -223,6 +224,11 @@ class _HomeShellState extends State<HomeShell> {
       TabKind.numpad => NumpadBody(
           key: const ValueKey(TabKind.numpad),
           send: _send,
+        ),
+      TabKind.gamepad => GamepadBody(
+          key: const ValueKey(TabKind.gamepad),
+          send: _send,
+          tabs: _tabs,
         ),
     };
   }

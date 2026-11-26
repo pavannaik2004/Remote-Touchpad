@@ -56,6 +56,10 @@ class _PressButtonState extends State<PressButton> {
   }
 
   void _up() {
+    // A finger already down keeps routing to this Listener after the button
+    // is removed (e.g. the Gamepad switched layout). The owner released the
+    // key itself on removal, so a late lift is ignored.
+    if (!mounted) return;
     _repeat?.cancel();
     _repeat = null;
     _set(false);

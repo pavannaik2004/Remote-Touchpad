@@ -177,4 +177,18 @@ void main() {
     expect(r.tabs, contains(TabKind.media));
     expect(r.active, TabKind.media);
   });
+
+  test('gamepad layout defaults to arrows and persists', () async {
+    final c = await _controller();
+    expect(c.gamepadLayout, GamepadLayout.arrows);
+    c.setGamepadLayout(GamepadLayout.wasd);
+    expect((await _restart()).gamepadLayout, GamepadLayout.wasd);
+  });
+
+  test('corrupt gamepad layout reads as arrows', () async {
+    for (final bad in <Object>['sideways', 5]) {
+      final c = await _controller({'gamepad.layout': bad});
+      expect(c.gamepadLayout, GamepadLayout.arrows);
+    }
+  });
 }

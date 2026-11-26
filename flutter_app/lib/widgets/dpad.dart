@@ -89,7 +89,9 @@ class _DPadState extends State<DPad> {
   }
 
   void _end(PointerEvent e) {
-    if (e.pointer != _pointer) return;
+    // A finger already down keeps routing here after the pad is removed;
+    // the owner released its keys on removal, so a late lift is ignored.
+    if (!mounted || e.pointer != _pointer) return;
     _pointer = null;
     _apply({});
   }
@@ -106,7 +108,7 @@ class _DPadState extends State<DPad> {
           _update(e.localPosition, size);
         },
         onPointerMove: (e) {
-          if (e.pointer == _pointer) _update(e.localPosition, size);
+          if (mounted && e.pointer == _pointer) _update(e.localPosition, size);
         },
         onPointerUp: _end,
         onPointerCancel: _end,

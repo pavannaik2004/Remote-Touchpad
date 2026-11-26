@@ -38,7 +38,8 @@ enum TabKind {
     icon: Icons.keyboard_command_key,
     movesCursor: false,
   ),
-  numpad(label: 'Numpad', icon: Icons.dialpad, movesCursor: false);
+  numpad(label: 'Numpad', icon: Icons.dialpad, movesCursor: false),
+  gamepad(label: 'Gamepad', icon: Icons.sports_esports, movesCursor: false);
 
   const TabKind({
     required this.label,
@@ -62,6 +63,10 @@ enum TabKind {
   final double defaultSensitivity;
 }
 
+/// The Gamepad tab's key layout. The value name is the persisted key
+/// (`gamepad.layout`): never rename one.
+enum GamepadLayout { arrows, wasd }
+
 /// The open tabs, which one is active, and each kind's sensitivity —
 /// persisted so the app reopens as it was left.
 ///
@@ -82,6 +87,7 @@ class TabsController extends ChangeNotifier {
   static const _openKey = 'tabs.open';
   static const _activeKey = 'tabs.active';
   static const _laserKey = 'presentation.laser';
+  static const _gamepadLayoutKey = 'gamepad.layout';
   static const _default = TabKind.touchpad;
   static String _sensitivityKey(TabKind kind) => 'sensitivity.${kind.name}';
 
@@ -159,6 +165,20 @@ class TabsController extends ChangeNotifier {
   void setLaserOn(bool on) {
     if (on == laserOn) return;
     unawaited(_prefs.setBool(_laserKey, on));
+    notifyListeners();
+  }
+
+  /// The Gamepad tab's layout. Defaults to arrows; a stored value that isn't
+  /// a known layout name reads as arrows rather than throwing.
+  GamepadLayout get gamepadLayout {
+    final v = _prefs.get(_gamepadLayoutKey);
+    return (v is String ? GamepadLayout.values.asNameMap()[v] : null) ??
+        GamepadLayout.arrows;
+  }
+
+  void setGamepadLayout(GamepadLayout layout) {
+    if (layout == gamepadLayout) return;
+    unawaited(_prefs.setString(_gamepadLayoutKey, layout.name));
     notifyListeners();
   }
 

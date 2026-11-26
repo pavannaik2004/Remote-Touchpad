@@ -60,4 +60,33 @@ void main() {
     await tester.pump();
     expect(events, ['down:up', 'up:up', 'down:right', 'up:right']);
   });
+
+  testWidgets('lifting after the pad was removed does nothing',
+      (tester) async {
+    final events = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Center(
+        child: SizedBox(
+          width: 200,
+          height: 200,
+          child: DPad(
+            key: const Key('pad'),
+            up: 'up',
+            down: 'down',
+            left: 'left',
+            right: 'right',
+            onDown: (k) => events.add('down:$k'),
+            onUp: (k) => events.add('up:$k'),
+          ),
+        ),
+      ),
+    ));
+    final centre = tester.getCenter(find.byKey(const Key('pad')));
+    final g = await tester.startGesture(centre + const Offset(0, -60));
+    await tester.pump();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await g.up();
+    await tester.pump();
+    expect(events, ['down:up']);
+  });
 }
