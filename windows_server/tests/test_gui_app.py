@@ -31,8 +31,12 @@ def shell_factory(qtbot, make_controller, monkeypatch):
         monkeypatch.setattr(shell.tray, "showMessage",
                             lambda title, text, *a, **k: messages.append((title, text)))
         shell.quits, shell.messages = quits, messages
+        made.append(shell)
         return shell
-    return build
+    made = []
+    yield build
+    for shell in made:
+        shell.laser.dispose()
 
 
 def action(shell, name) -> QAction:
@@ -154,3 +158,16 @@ def test_second_instance_notifies_first(qtbot):
         assert proc.stdout.read().split() == ["True", "True"]
     finally:
         first.close()
+
+
+def test_laser_signal_drives_overlay(qtbot, shell_factory):
+    shell = shell_factory()
+    shell.controller.laser_changed.emit(True)
+    assert shell.laser.is_on
+    shell.quit()
+    assert not shell.laser.is_on
+
+
+def test_laser_overlay_is_owned_by_the_window(qtbot, shell_factory):
+    shell = shell_factory()
+    assert shell.laser.parent() is shell.window

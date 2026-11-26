@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 import config
 from gui import single_instance
 from gui.controller import ServerController
+from gui.laser_overlay import LaserOverlay
 from gui.log_bridge import install_log_bridge
 from gui.main_window import MainWindow
 from gui.paths import SETTINGS_FILE, TRUSTED_FILE
@@ -43,6 +44,9 @@ class AppShell:
 
         self.window = MainWindow(controller, settings_saver=saver, log_handler=log_handler)
         self.tray = TrayIcon(controller)
+        # Owned by the window, so Qt (not the garbage collector) ends its life.
+        self.laser = LaserOverlay(parent=self.window)
+        controller.laser_changed.connect(self.laser.set_on)
 
         self.window.quit_requested.connect(self.quit)
         self.window.hidden_to_tray.connect(self._on_hidden_to_tray)
@@ -58,6 +62,7 @@ class AppShell:
         if self._quitting:
             return
         self._quitting = True
+        self.laser.dispose()
         # Synchronous release of any held mouse button / Ctrl happens in stop().
         self.controller.stop()
         self.tray.hide()
