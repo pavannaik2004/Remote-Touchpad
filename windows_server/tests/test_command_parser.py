@@ -188,3 +188,90 @@ def test_held_key_packets_dispatch(parser, ptype):
 def test_bad_held_key_packets_dropped(parser, ptype, packet):
     parser.parse_and_execute({"type": ptype, **packet})
     assert parser._executor.calls == []
+
+
+# ── clipboard ────────────────────────────────────────────────────────────────
+
+class _Session:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, msg):
+        self.sent.append(msg)
+
+
+@pytest.fixture
+def clip_parser():
+    from tests.fakes import FakeClipboard
+    return CommandParser(FakeExecutor(), clipboard=FakeClipboard())
+
+
+def test_clipboard_set_passes_text(clip_parser):
+    clip_parser.parse_and_execute({"type": "clipboard_set", "text": "hi"}, _Session())
+    assert clip_parser._clipboard.calls == [("set", ("hi",))]
+
+
+def test_clipboard_get_passes_the_session(clip_parser):
+    s = _Session()
+    clip_parser.parse_and_execute({"type": "clipboard_get"}, s)
+    assert clip_parser._clipboard.calls == [("get", (s,))]
+
+
+def test_clipboard_watch_passes_session_and_flag(clip_parser):
+    s = _Session()
+    clip_parser.parse_and_execute({"type": "clipboard_watch", "on": True}, s)
+    clip_parser.parse_and_execute({"type": "clipboard_watch", "on": False}, s)
+    assert clip_parser._clipboard.calls == [("watch", (s, True)), ("watch", (s, False))]
+
+
+@pytest.mark.parametrize("packet", [
+    {"type": "clipboard_set", "text": 5},
+    {"type": "clipboard_set"},
+    {"type": "clipboard_watch", "on": "true"},
+    {"type": "clipboard_watch", "on": 1},
+    {"type": "clipboard_watch"},
+])
+def test_bad_clipboard_packets_are_dropped(clip_parser, packet):
+    clip_parser.parse_and_execute(packet, _Session())
+    assert clip_parser._clipboard.calls == []
+
+
+def test_clipboard_packets_without_a_session_are_dropped(clip_parser):
+    clip_parser.parse_and_execute({"type": "clipboard_get"})
+    clip_parser.parse_and_execute({"type": "clipboard_set", "text": "x"})
+    assert clip_parser._clipboard.calls == []
+
+
+def test_clipboard_packets_without_a_service_are_dropped():
+    p = CommandParser(FakeExecutor())
+    p.parse_and_execute({"type": "clipboard_get"}, _Session())
+    p.session_closed(_Session())
+    assert p._executor.calls == []
+
+
+def test_clipboard_set_text_is_not_logged(clip_parser, caplog):
+    import logging
+    with caplog.at_level(logging.DEBUG):
+        clip_parser.parse_and_execute({"type": "clipboard_set", "text": 7}, _Session())
+        clip_parser.parse_and_execute(
+            {"type": "clipboard_set", "text": "s3cret", "x": object()}, _Session())
+    assert "s3cret" not in caplog.text
+
+
+def test_session_closed_drops_the_watch(clip_parser):
+    s = _Session()
+    clip_parser.session_closed(s)
+    assert clip_parser._clipboard.calls == [("drop", (s,))]
+
+
+def test_session_closed_survives_a_failing_service():
+    class Broken:
+        def drop(self, session):
+            raise RuntimeError("boom")
+    p = CommandParser(FakeExecutor(), clipboard=Broken())
+    p.session_closed(_Session())   # must not raise
+
+
+def test_old_packets_still_work_with_a_session(clip_parser):
+    clip_parser.parse_and_execute({"type": "move", "dx": 1, "dy": 2}, _Session())
+    assert clip_parser._executor.calls == [("move", (1.0, 2.0))]

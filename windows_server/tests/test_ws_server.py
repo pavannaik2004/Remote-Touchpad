@@ -14,7 +14,7 @@ import server.auth as auth_mod
 from server.auth import Authenticator, PinManager, TrustedDeviceStore, make_proof
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServer
-from tests.fakes import FakeExecutor
+from tests.fakes import FakeClipboard, FakeExecutor
 
 
 @pytest.fixture
@@ -24,12 +24,12 @@ def auth(tmp_path):
     )
 
 
-def run_with_server(auth, body, **kwargs):
+def run_with_server(auth, body, clipboard=None, **kwargs):
     """Start a server, run `body(url, srv, executor)`, stop the server."""
     async def main():
         executor = FakeExecutor()
         srv = WebSocketServer(
-            CommandParser(executor), auth, host="127.0.0.1", port=0,
+            CommandParser(executor, clipboard=clipboard), auth, host="127.0.0.1", port=0,
             server_name="TEST-PC", **kwargs,
         )
         task = asyncio.create_task(srv.start())
@@ -280,3 +280,28 @@ def test_other_device_disconnect_still_releases_the_laser(auth):
                 await pair(gone, auth, device_id="d2")
             assert await wait_until(lambda: ("release_all", ()) in ex.calls)
     run_with_server(auth, body)
+
+
+def test_clipboard_get_reply_reaches_the_phone(auth):
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await pair(ws, auth)
+            await ws.send(json.dumps({"type": "clipboard_get"}))
+            assert await recv_json(ws) == {
+                "type": "clipboard", "text": "pc text", "truncated": False}
+    run_with_server(auth, body, clipboard=FakeClipboard())
+
+
+def test_disconnect_drops_the_sessions_watch(auth):
+    clip = FakeClipboard()
+
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await pair(ws, auth)
+            await ws.send(json.dumps({"type": "clipboard_watch", "on": True}))
+            assert await wait_until(lambda: any(c[0] == "watch" for c in clip.calls))
+        assert await wait_until(lambda: any(c[0] == "drop" for c in clip.calls))
+        (watched,) = [c[1][0] for c in clip.calls if c[0] == "watch"]
+        (dropped,) = [c[1][0] for c in clip.calls if c[0] == "drop"]
+        assert watched is dropped
+    run_with_server(auth, body, clipboard=clip)

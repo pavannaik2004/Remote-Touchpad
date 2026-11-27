@@ -55,6 +55,15 @@ JSON frame format after auth (Flutter → Server)
   {"type":"key_up",       "key":<str>}   // it every 0.5 s while held, and the
                                          // PC releases a key not refreshed
                                          // for 1.5 s
+  {"type":"clipboard_set",   "text":<str>}   // phone text → PC clipboard
+  {"type":"clipboard_get"}                   // ask for the PC clipboard
+  {"type":"clipboard_watch", "on":<bool>}    // push PC changes to this socket
+
+Server → phone after auth (server/clipboard.py, via Session.send)
+----------------------------------------------------------------
+  {"type":"clipboard", "text":<str>, "truncated":<bool>}
+     // answers clipboard_get ("" = no text on the PC) and is pushed to
+     // watching sessions on each PC copy. Frames are cut to 64 KB.
 
 Performance notes
 -----------------
@@ -270,7 +279,7 @@ class WebSocketServer:
 
                 # Dispatch – synchronous, fast, never blocks the event loop
                 # for meaningful time (move just accumulates; click is <1 ms)
-                self._parser.parse_and_execute(packet)
+                self._parser.parse_and_execute(packet, session)
 
         except ConnectionClosedOK:
             pass  # clean disconnect
@@ -286,6 +295,9 @@ class WebSocketServer:
             if session in self.sessions:
                 self.sessions.discard(session)
                 self._sessions_updated()
+            # A clipboard watch belongs to this socket, so it ends with it,
+            # even when the same phone has already reconnected on another.
+            self._parser.session_closed(session)
             # A client can vanish mid-drag or mid-pinch; release anything held.
             # Only for authenticated sessions: an unauthenticated stranger
             # connecting and dropping must not be able to release a

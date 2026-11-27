@@ -34,6 +34,16 @@ Supported packet types
   {"type":"key_up",       "key":<str>}   // it every 0.5 s while held, and the
                                          // PC releases a key not refreshed
                                          // for 1.5 s
+  {"type":"clipboard_set",   "text":<str>}   // phone text → PC clipboard
+  {"type":"clipboard_get"}                   // reply: one "clipboard" frame
+  {"type":"clipboard_watch", "on":<bool>}    // push PC changes to this session
+
+Reply (PC → phone), sent by server/clipboard.py through the Session:
+  {"type":"clipboard", "text":<str>, "truncated":<bool>}   // "" = no text
+
+The clipboard packets need the sending Session (to reply, or to watch), so
+parse_and_execute() takes it as a second argument; session_closed() ends
+that session's watch.
 
 Design notes
 ------------
@@ -47,7 +57,7 @@ Design notes
 
 from __future__ import annotations
 
-from typing import Callable
+from typing import Any, Callable, Optional
 
 from server.action_executor import HOTKEY_MAX_KEYS, PRESENT_ACTIONS, ActionExecutor
 from server.keys import KEYS
@@ -55,8 +65,10 @@ from utils.logger import get_logger
 
 
 class CommandParser:
-    def __init__(self, executor: ActionExecutor) -> None:
+    def __init__(self, executor: ActionExecutor,
+                 clipboard: Optional[Any] = None) -> None:
         self._executor = executor
+        self._clipboard = clipboard   # server.clipboard.ClipboardService
         self._log = get_logger(self.__class__.__name__)
 
         ex = self._executor
@@ -76,6 +88,13 @@ class CommandParser:
             "hotkey":       self._handle_hotkey,
             "key_down":     self._handle_key_down,
             "key_up":       self._handle_key_up,
+        }
+
+        # Packets that need the sending Session: handler(packet, session)
+        self._session_handlers: dict[str, Callable[[dict, Any], None]] = {
+            "clipboard_set":   self._handle_clipboard_set,
+            "clipboard_get":   self._handle_clipboard_get,
+            "clipboard_watch": self._handle_clipboard_watch,
         }
 
         # Named system actions dispatched through {"type":"action","name":"..."}
@@ -100,20 +119,27 @@ class CommandParser:
 
         self._log.info(
             "CommandParser ready. %d packet types, %d named actions.",
-            len(self._handlers),
+            len(self._handlers) + len(self._session_handlers),
             len(self._actions),
         )
 
     # -- Public API ------------------------------------------------------------
 
-    def parse_and_execute(self, packet: dict) -> None:
+    def parse_and_execute(self, packet: dict, session: Optional[Any] = None) -> None:
         """
         Dispatch a single pre-parsed JSON dict to the appropriate
-        ActionExecutor method.  Never raises; all errors are logged.
+        ActionExecutor method or, for clipboard packets, to the clipboard
+        service along with the sending ``session``.  Never raises; all
+        errors are logged.
         """
         ptype = str(packet.get("type", "")).lower()
         if not ptype:
             self._log.warning("Packet missing 'type': %r", packet)
+            return
+
+        session_handler = self._session_handlers.get(ptype)
+        if session_handler is not None:
+            self._dispatch_session(ptype, session_handler, packet, session)
             return
 
         handler = self._handlers.get(ptype)
@@ -127,6 +153,27 @@ class CommandParser:
             self._log.error("Argument error for %r: %s", packet, exc)
         except Exception as exc:
             self._log.error("Unexpected parse error for %r: %s", packet, exc)
+
+    def _dispatch_session(self, ptype: str, handler: Callable[[dict, Any], None],
+                          packet: dict, session: Optional[Any]) -> None:
+        # Clipboard packets carry clipboard text: log the type, never the packet.
+        if self._clipboard is None or session is None:
+            self._log.warning("Dropped %s: no clipboard service or session", ptype)
+            return
+        try:
+            handler(packet, session)
+        except Exception as exc:
+            self._log.error("Error handling %s: %s", ptype, type(exc).__name__)
+
+    def session_closed(self, session: Any) -> None:
+        """End ``session``'s clipboard watch. Called for every closing
+        connection; never raises."""
+        if self._clipboard is None:
+            return
+        try:
+            self._clipboard.drop(session)
+        except Exception as exc:
+            self._log.error("clipboard drop failed: %s", exc)
 
     def on_client_disconnected(self, keep_device_state: bool = False) -> None:
         """Release held inputs when a client goes away.
@@ -254,3 +301,23 @@ class CommandParser:
         key = self._held_key(p)
         if key is not None:
             self._executor.key_up(key)
+
+    def _handle_clipboard_set(self, p: dict, session: Any) -> None:
+        """{"type":"clipboard_set","text":<str>}"""
+        text = p.get("text")
+        if isinstance(text, str):
+            self._clipboard.set(text)
+        else:
+            self._log.warning("Bad clipboard_set packet: text must be a string")
+
+    def _handle_clipboard_get(self, p: dict, session: Any) -> None:
+        """{"type":"clipboard_get"}"""
+        self._clipboard.get(session)
+
+    def _handle_clipboard_watch(self, p: dict, session: Any) -> None:
+        """{"type":"clipboard_watch","on":<bool>} — strictly a JSON bool."""
+        on = p.get("on")
+        if isinstance(on, bool):
+            self._clipboard.watch(session, on)
+        else:
+            self._log.warning("Bad clipboard_watch packet (on must be a bool): %r", p)

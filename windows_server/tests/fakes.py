@@ -27,3 +27,20 @@ class FakeBroadcast:
 
     def stop(self):
         self.running = False
+
+
+class FakeClipboard:
+    """Stands in for ClipboardService: records (name, args) and never touches
+    the real clipboard. ``get`` answers like the real one would."""
+
+    def __init__(self):
+        self.calls = []
+
+    def get(self, session):
+        self.calls.append(("get", (session,)))
+        session.send({"type": "clipboard", "text": "pc text", "truncated": False})
+
+    def __getattr__(self, name):
+        def record(*args):
+            self.calls.append((name, args))
+        return record
