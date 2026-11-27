@@ -24,12 +24,13 @@ def auth(tmp_path):
     )
 
 
-def run_with_server(auth, body, clipboard=None, **kwargs):
+def run_with_server(auth, body, clipboard=None, files=None, **kwargs):
     """Start a server, run `body(url, srv, executor)`, stop the server."""
     async def main():
         executor = FakeExecutor()
         srv = WebSocketServer(
-            CommandParser(executor, clipboard=clipboard), auth, host="127.0.0.1", port=0,
+            CommandParser(executor, clipboard=clipboard, files=files), auth,
+            host="127.0.0.1", port=0,
             server_name="TEST-PC", **kwargs,
         )
         task = asyncio.create_task(srv.start())
@@ -305,3 +306,49 @@ def test_disconnect_drops_the_sessions_watch(auth):
         (dropped,) = [c[1][0] for c in clip.calls if c[0] == "drop"]
         assert watched is dropped
     run_with_server(auth, body, clipboard=clip)
+
+
+def test_file_round_trip_saves_the_file(auth, tmp_path):
+    import base64
+    import os
+    from server.file_receiver import CHUNK_SIZE, FileReceiver
+    rx = FileReceiver(dest_dir=str(tmp_path))
+    data = os.urandom(40_000)
+
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await pair(ws, auth)
+            await ws.send(json.dumps(
+                {"type": "file_start", "id": "f1", "name": "v.bin", "size": len(data)}))
+            for seq, off in enumerate(range(0, len(data), CHUNK_SIZE)):
+                await ws.send(json.dumps({
+                    "type": "file_chunk", "id": "f1", "seq": seq,
+                    "data": base64.b64encode(data[off:off + CHUNK_SIZE]).decode()}))
+            await ws.send(json.dumps({"type": "file_end", "id": "f1"}))
+            assert await recv_json(ws) == {"type": "file_ack", "id": "f1", "seq": 0}
+            assert await recv_json(ws) == {"type": "file_ack", "id": "f1", "seq": 1}
+            assert await recv_json(ws) == {
+                "type": "file_saved", "id": "f1", "name": "v.bin",
+                "path": str(tmp_path / "v.bin")}
+    try:
+        run_with_server(auth, body, files=rx)
+    finally:
+        rx.shutdown()
+    assert (tmp_path / "v.bin").read_bytes() == data
+
+
+def test_disconnect_deletes_the_sockets_partial(auth, tmp_path):
+    from server.file_receiver import FileReceiver
+    rx = FileReceiver(dest_dir=str(tmp_path))
+
+    async def body(url, srv, ex):
+        async with connect(url) as ws:
+            await pair(ws, auth)
+            await ws.send(json.dumps(
+                {"type": "file_start", "id": "f1", "name": "v.bin", "size": 100}))
+            assert await wait_until(lambda: any(tmp_path.glob("*.rtp.part")))
+        assert await wait_until(lambda: not any(tmp_path.glob("*.rtp.part")))
+    try:
+        run_with_server(auth, body, files=rx)
+    finally:
+        rx.shutdown()

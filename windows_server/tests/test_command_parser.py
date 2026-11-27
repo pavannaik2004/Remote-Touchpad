@@ -275,3 +275,110 @@ def test_session_closed_survives_a_failing_service():
 def test_old_packets_still_work_with_a_session(clip_parser):
     clip_parser.parse_and_execute({"type": "move", "dx": 1, "dy": 2}, _Session())
     assert clip_parser._executor.calls == [("move", (1.0, 2.0))]
+
+
+# ── files ────────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def file_parser():
+    from tests.fakes import FakeFileReceiver
+    return CommandParser(FakeExecutor(), files=FakeFileReceiver())
+
+
+def test_file_packets_route_to_the_receiver(file_parser):
+    s = _Session()
+    file_parser.parse_and_execute(
+        {"type": "file_start", "id": "a", "name": "x.jpg", "size": 5}, s)
+    file_parser.parse_and_execute(
+        {"type": "file_chunk", "id": "a", "seq": 0, "data": "AAAA"}, s)
+    file_parser.parse_and_execute({"type": "file_end", "id": "a"}, s)
+    file_parser.parse_and_execute({"type": "file_cancel", "id": "a"}, s)
+    assert file_parser._files.calls == [
+        ("start", (s, "a", "x.jpg", 5)),
+        ("chunk", (s, "a", 0, "AAAA")),
+        ("end", (s, "a")),
+        ("cancel", (s, "a")),
+    ]
+    assert s.sent == []
+
+
+@pytest.mark.parametrize("packet", [
+    {"type": "file_end"},
+    {"type": "file_end", "id": ""},
+    {"type": "file_end", "id": "x" * 65},
+    {"type": "file_cancel", "id": 5},
+    {"type": "file_start", "name": "x", "size": 1},
+    {"type": "file_chunk", "id": "a", "seq": True, "data": "AAAA"},
+    {"type": "file_chunk", "id": "a", "seq": "0", "data": "AAAA"},
+    {"type": "file_chunk", "id": "a", "seq": -1, "data": "AAAA"},
+    {"type": "file_chunk", "id": "a", "seq": 0, "data": 5},
+    {"type": "file_chunk", "id": "a", "seq": 0, "data": "A" * 43_693},
+    {"type": "file_chunk", "id": "a", "seq": 0},
+])
+def test_bad_file_packets_are_dropped(file_parser, packet):
+    s = _Session()
+    file_parser.parse_and_execute(packet, s)
+    assert file_parser._files.calls == []
+    assert s.sent == []
+
+
+@pytest.mark.parametrize("extra", [
+    {"name": "x", "size": True},
+    {"name": "x", "size": -1},
+    {"name": "x", "size": "5"},
+    {"name": "x", "size": 1.5},
+    {"name": 5, "size": 1},
+    {"size": 1},
+])
+def test_bad_file_start_with_a_valid_id_replies_bad_request(file_parser, extra):
+    s = _Session()
+    file_parser.parse_and_execute({"type": "file_start", "id": "a", **extra}, s)
+    assert s.sent == [{"type": "file_error", "id": "a", "reason": "bad_request"}]
+    assert file_parser._files.calls == []
+
+
+def test_max_chunk_length_is_accepted(file_parser):
+    file_parser.parse_and_execute(
+        {"type": "file_chunk", "id": "a", "seq": 0, "data": "A" * 43_692}, _Session())
+    assert len(file_parser._files.calls) == 1
+
+
+def test_file_packets_without_a_receiver_are_dropped():
+    from tests.fakes import FakeClipboard
+    p = CommandParser(FakeExecutor(), clipboard=FakeClipboard())
+    s = _Session()
+    p.parse_and_execute({"type": "file_end", "id": "a"}, s)
+    p.parse_and_execute({"type": "file_start", "id": "a", "name": "x", "size": True}, s)
+    assert p._clipboard.calls == []
+    assert s.sent == []
+
+
+def test_file_packets_without_a_session_are_dropped(file_parser):
+    file_parser.parse_and_execute({"type": "file_end", "id": "a"})
+    assert file_parser._files.calls == []
+
+
+def test_clipboard_still_needs_its_own_service(file_parser):
+    file_parser.parse_and_execute({"type": "clipboard_get"}, _Session())
+    assert file_parser._files.calls == []
+
+
+def test_session_closed_drops_clipboard_and_files():
+    from tests.fakes import FakeClipboard, FakeFileReceiver
+    p = CommandParser(FakeExecutor(), clipboard=FakeClipboard(), files=FakeFileReceiver())
+    s = _Session()
+    p.session_closed(s)
+    assert p._clipboard.calls == [("drop", (s,))]
+    assert p._files.calls == [("drop", (s,))]
+
+
+def test_session_closed_drops_files_even_if_clipboard_fails():
+    from tests.fakes import FakeFileReceiver
+
+    class Broken:
+        def drop(self, session):
+            raise RuntimeError("boom")
+    p = CommandParser(FakeExecutor(), clipboard=Broken(), files=FakeFileReceiver())
+    s = _Session()
+    p.session_closed(s)
+    assert p._files.calls == [("drop", (s,))]

@@ -58,12 +58,21 @@ JSON frame format after auth (Flutter → Server)
   {"type":"clipboard_set",   "text":<str>}   // phone text → PC clipboard
   {"type":"clipboard_get"}                   // ask for the PC clipboard
   {"type":"clipboard_watch", "on":<bool>}    // push PC changes to this socket
+  {"type":"file_start",  "id":<str>, "name":<str>, "size":<int>}
+  {"type":"file_chunk",  "id":<str>, "seq":<int>, "data":<base64>}
+  {"type":"file_end",    "id":<str>}
+  {"type":"file_cancel", "id":<str>}
+     // Send file tab: ≤ 32 KB raw per chunk, ≤ 4 unacked, 2 GiB max.
 
-Server → phone after auth (server/clipboard.py, via Session.send)
-----------------------------------------------------------------
+Server → phone after auth (via Session.send)
+--------------------------------------------
   {"type":"clipboard", "text":<str>, "truncated":<bool>}
-     // answers clipboard_get ("" = no text on the PC) and is pushed to
-     // watching sessions on each PC copy. Frames are cut to 64 KB.
+     // server/clipboard.py: answers clipboard_get ("" = no text on the PC)
+     // and is pushed to watching sessions on each PC copy. Cut to 64 KB.
+  {"type":"file_ack",   "id":<str>, "seq":<int>}     // chunk written
+  {"type":"file_saved", "id":<str>, "name":<str>, "path":<str>}
+  {"type":"file_error", "id":<str>, "reason":<str>}
+     // server/file_receiver.py; reasons are listed there.
 
 Performance notes
 -----------------
@@ -295,8 +304,9 @@ class WebSocketServer:
             if session in self.sessions:
                 self.sessions.discard(session)
                 self._sessions_updated()
-            # A clipboard watch belongs to this socket, so it ends with it,
-            # even when the same phone has already reconnected on another.
+            # A clipboard watch and a half-received file belong to this
+            # socket, so they end with it, even when the same phone has
+            # already reconnected on another.
             self._parser.session_closed(session)
             # A client can vanish mid-drag or mid-pinch; release anything held.
             # Only for authenticated sessions: an unauthenticated stranger

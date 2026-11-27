@@ -44,3 +44,17 @@ class FakeClipboard:
         def record(*args):
             self.calls.append((name, args))
         return record
+
+
+class FakeFileReceiver:
+    """Stands in for FileReceiver: records (name, args) and never touches the
+    disk. Keeps the ``on_saved`` callback it was built with."""
+
+    def __init__(self, **kwargs):
+        self.calls = []
+        self.on_saved = kwargs.get("on_saved")
+
+    def __getattr__(self, name):
+        def record(*args):
+            self.calls.append((name, args))
+        return record

@@ -38,12 +38,23 @@ Supported packet types
   {"type":"clipboard_get"}                   // reply: one "clipboard" frame
   {"type":"clipboard_watch", "on":<bool>}    // push PC changes to this session
 
-Reply (PC → phone), sent by server/clipboard.py through the Session:
-  {"type":"clipboard", "text":<str>, "truncated":<bool>}   // "" = no text
+  {"type":"file_start",  "id":<str>, "name":<str>, "size":<int>}
+  {"type":"file_chunk",  "id":<str>, "seq":<int>, "data":<base64>}
+  {"type":"file_end",    "id":<str>}
+  {"type":"file_cancel", "id":<str>}
+     // id: 1–64 chars; size: 0..2 GiB; seq: 0, 1, 2…; data: ≤ 32 KB raw.
+     // Saved by server/file_receiver.py to Downloads\\RemoteTouchpad.
 
-The clipboard packets need the sending Session (to reply, or to watch), so
-parse_and_execute() takes it as a second argument; session_closed() ends
-that session's watch.
+Replies (PC → phone), sent through the Session:
+  {"type":"clipboard", "text":<str>, "truncated":<bool>}   // "" = no text
+  {"type":"file_ack",   "id":<str>, "seq":<int>}           // chunk on disk
+  {"type":"file_saved", "id":<str>, "name":<str>, "path":<str>}
+  {"type":"file_error", "id":<str>, "reason":"bad_request"|"too_large"|
+       "no_space"|"busy"|"bad_sequence"|"size_mismatch"|"write_failed"}
+
+The clipboard and file packets need the sending Session (to reply, or to
+watch), so parse_and_execute() takes it as a second argument;
+session_closed() ends that session's watch and deletes its partial files.
 
 Design notes
 ------------
@@ -60,15 +71,18 @@ from __future__ import annotations
 from typing import Any, Callable, Optional
 
 from server.action_executor import HOTKEY_MAX_KEYS, PRESENT_ACTIONS, ActionExecutor
+from server.file_receiver import MAX_CHUNK_B64
 from server.keys import KEYS
 from utils.logger import get_logger
 
 
 class CommandParser:
     def __init__(self, executor: ActionExecutor,
-                 clipboard: Optional[Any] = None) -> None:
+                 clipboard: Optional[Any] = None,
+                 files: Optional[Any] = None) -> None:
         self._executor = executor
         self._clipboard = clipboard   # server.clipboard.ClipboardService
+        self._files = files           # server.file_receiver.FileReceiver
         self._log = get_logger(self.__class__.__name__)
 
         ex = self._executor
@@ -95,6 +109,10 @@ class CommandParser:
             "clipboard_set":   self._handle_clipboard_set,
             "clipboard_get":   self._handle_clipboard_get,
             "clipboard_watch": self._handle_clipboard_watch,
+            "file_start":      self._handle_file_start,
+            "file_chunk":      self._handle_file_chunk,
+            "file_end":        self._handle_file_end,
+            "file_cancel":     self._handle_file_cancel,
         }
 
         # Named system actions dispatched through {"type":"action","name":"..."}
@@ -128,7 +146,7 @@ class CommandParser:
     def parse_and_execute(self, packet: dict, session: Optional[Any] = None) -> None:
         """
         Dispatch a single pre-parsed JSON dict to the appropriate
-        ActionExecutor method or, for clipboard packets, to the clipboard
+        ActionExecutor method or, for clipboard and file packets, to that
         service along with the sending ``session``.  Never raises; all
         errors are logged.
         """
@@ -156,9 +174,11 @@ class CommandParser:
 
     def _dispatch_session(self, ptype: str, handler: Callable[[dict, Any], None],
                           packet: dict, session: Optional[Any]) -> None:
-        # Clipboard packets carry clipboard text: log the type, never the packet.
-        if self._clipboard is None or session is None:
-            self._log.warning("Dropped %s: no clipboard service or session", ptype)
+        # These packets carry clipboard text or file bytes: log the type,
+        # never the packet.
+        service = self._files if ptype.startswith("file_") else self._clipboard
+        if service is None or session is None:
+            self._log.warning("Dropped %s: no service or session", ptype)
             return
         try:
             handler(packet, session)
@@ -166,14 +186,15 @@ class CommandParser:
             self._log.error("Error handling %s: %s", ptype, type(exc).__name__)
 
     def session_closed(self, session: Any) -> None:
-        """End ``session``'s clipboard watch. Called for every closing
-        connection; never raises."""
-        if self._clipboard is None:
-            return
-        try:
-            self._clipboard.drop(session)
-        except Exception as exc:
-            self._log.error("clipboard drop failed: %s", exc)
+        """End ``session``'s clipboard watch and delete its partial files.
+        Called for every closing connection; never raises."""
+        for name, service in (("clipboard", self._clipboard), ("files", self._files)):
+            if service is None:
+                continue
+            try:
+                service.drop(session)
+            except Exception as exc:
+                self._log.error("%s drop failed: %s", name, exc)
 
     def on_client_disconnected(self, keep_device_state: bool = False) -> None:
         """Release held inputs when a client goes away.
@@ -321,3 +342,56 @@ class CommandParser:
             self._clipboard.watch(session, on)
         else:
             self._log.warning("Bad clipboard_watch packet (on must be a bool): %r", p)
+
+    # File packets: field types are checked here; sizes, sequence and base64
+    # on the receiver's worker thread.
+
+    @staticmethod
+    def _file_id(p: dict) -> Optional[str]:
+        fid = p.get("id")
+        if isinstance(fid, str) and 1 <= len(fid) <= 64:
+            return fid
+        return None
+
+    @staticmethod
+    def _is_int(v: Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool)
+
+    def _handle_file_start(self, p: dict, session: Any) -> None:
+        """{"type":"file_start","id":<str>,"name":<str>,"size":<int>}"""
+        fid = self._file_id(p)
+        if fid is None:
+            self._log.warning("Bad file_start packet: bad id")
+            return
+        name, size = p.get("name"), p.get("size")
+        if not isinstance(name, str) or not self._is_int(size) or size < 0:
+            self._log.warning("Bad file_start packet: bad name or size")
+            # The id is good, so tell the phone rather than leave it waiting.
+            session.send({"type": "file_error", "id": fid, "reason": "bad_request"})
+            return
+        self._files.start(session, fid, name, size)
+
+    def _handle_file_chunk(self, p: dict, session: Any) -> None:
+        """{"type":"file_chunk","id":<str>,"seq":<int>,"data":<base64>}"""
+        fid, seq, data = self._file_id(p), p.get("seq"), p.get("data")
+        if (fid is None or not self._is_int(seq) or seq < 0
+                or not isinstance(data, str) or len(data) > MAX_CHUNK_B64):
+            self._log.warning("Bad file_chunk packet dropped")
+            return
+        self._files.chunk(session, fid, seq, data)
+
+    def _handle_file_end(self, p: dict, session: Any) -> None:
+        """{"type":"file_end","id":<str>}"""
+        fid = self._file_id(p)
+        if fid is None:
+            self._log.warning("Bad file_end packet: bad id")
+            return
+        self._files.end(session, fid)
+
+    def _handle_file_cancel(self, p: dict, session: Any) -> None:
+        """{"type":"file_cancel","id":<str>}"""
+        fid = self._file_id(p)
+        if fid is None:
+            self._log.warning("Bad file_cancel packet: bad id")
+            return
+        self._files.cancel(session, fid)
