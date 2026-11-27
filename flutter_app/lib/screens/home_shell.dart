@@ -6,6 +6,8 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/shortcuts_store.dart';
 import '../models/tab_model.dart';
+import '../services/file_picking.dart';
+import '../services/file_sender.dart';
 import '../services/websocket_service.dart';
 import '../theme.dart';
 import '../models/clipboard_sync.dart';
@@ -16,6 +18,7 @@ import '../widgets/keyboard_panel.dart';
 import '../widgets/media_body.dart';
 import '../widgets/numpad_body.dart';
 import '../widgets/presentation_body.dart';
+import '../widgets/send_file_body.dart';
 import '../widgets/sensitivity_sheet.dart';
 import '../widgets/shortcuts_body.dart';
 import '../widgets/touchpad_surface.dart';
@@ -36,12 +39,20 @@ class HomeShell extends StatefulWidget {
     required this.serverIp,
     required this.tabs,
     required this.shortcuts,
+    this.pickFiles = pickFilesToSend,
+    this.clearPicked = clearPickedFiles,
   });
 
   final WebSocketService wsService;
   final String serverIp;
   final TabsController tabs;
   final ShortcutsStore shortcuts;
+
+  /// Opens the system file picker; injectable for tests.
+  final Future<List<OutgoingFile>?> Function() pickFiles;
+
+  /// Deletes the picker's cached copies once nothing is left to send.
+  final Future<void> Function() clearPicked;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -65,12 +76,24 @@ class _HomeShellState extends State<HomeShell> {
   /// survives a tab switch (which disposes the body).
   final _clipHistory = ClipboardHistory();
 
+  /// The Send-file queue. Held here so a transfer survives a tab switch and
+  /// the picker, which hides the app and so disposes the body.
+  late final FileSender _files;
+  bool _filesWereIdle = true;
+  bool _picked = false;
+
   TabsController get _tabs => widget.tabs;
 
   @override
   void initState() {
     super.initState();
     _connected = widget.wsService.isConnected;
+    _files = FileSender(
+      send: widget.wsService.sendJson,
+      messages: widget.wsService.messages,
+      connection: widget.wsService.connectionState,
+      connected: widget.wsService.isConnected,
+    )..addListener(_onFilesChanged);
     _connSub = widget.wsService.connectionState.listen((s) {
       if (mounted) setState(() => _connected = s);
     });
@@ -101,6 +124,25 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _send(Map<String, dynamic> packet) => widget.wsService.sendJson(packet);
+
+  /// Runs in the shell, not the body: the picker hides the app, which
+  /// disposes the body before the result comes back.
+  Future<void> _pickFiles() async {
+    final picked = await widget.pickFiles();
+    if (!mounted || picked == null || picked.isEmpty) return;
+    _picked = true;
+    _files.enqueue(picked);
+  }
+
+  /// Deletes the picker's cache copies when the queue drains.
+  void _onFilesChanged() {
+    final idle = _files.idle;
+    if (idle && !_filesWereIdle && _picked) {
+      _picked = false;
+      widget.clearPicked();
+    }
+    _filesWereIdle = idle;
+  }
 
   void _openOverview() => setState(() {
         _overviewOpen = true;
@@ -244,7 +286,12 @@ class _HomeShellState extends State<HomeShell> {
           tabs: _tabs,
           history: _clipHistory,
         ),
-      TabKind.sendFile => const SizedBox.expand(),
+      TabKind.sendFile => SendFileBody(
+          key: const ValueKey(TabKind.sendFile),
+          sender: _files,
+          connected: _connected,
+          onPick: _pickFiles,
+        ),
     };
   }
 
@@ -265,6 +312,9 @@ class _HomeShellState extends State<HomeShell> {
     _connSub?.cancel();
     _statusSub?.cancel();
     _clipHistory.dispose();
+    _files
+      ..removeListener(_onFilesChanged)
+      ..dispose();
     super.dispose();
   }
 }
