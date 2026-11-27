@@ -12,6 +12,7 @@ import '../services/udp_discovery_service.dart';
 import '../theme.dart';
 import '../widgets/pin_dialog.dart';
 import 'home_shell.dart';
+import 'qr_scan_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key, this.initialError});
@@ -104,6 +105,18 @@ class _ConnectScreenState extends State<ConnectScreen>
       _scanning = false;
     });
     await _connect();
+  }
+
+  Future<void> _scanQr() async {
+    final link = await showQrScanner(context);
+    if (link == null || !mounted) return;
+    _udpService.stop();
+    setState(() {
+      _scanning = false;
+      _ipController.text = link.host;
+      _portController.text = '${link.port}';
+    });
+    await _connect(scannedPin: link.pin);
   }
 
   /// Connects to the address in the fields. [scannedPin] comes from the PC's
@@ -290,6 +303,15 @@ class _ConnectScreenState extends State<ConnectScreen>
                             ),
                           )
                         : const Text('CONNECT'),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Scan the QR on the PC's Home page: fills the fields,
+                  // connects, and pairs without typing the PIN.
+                  OutlinedButton.icon(
+                    onPressed: _connecting ? null : _scanQr,
+                    icon: const Icon(Icons.qr_code_scanner, size: 20),
+                    label: const Text('SCAN QR CODE'),
                   ),
 
                   // Error message

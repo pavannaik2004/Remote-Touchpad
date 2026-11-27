@@ -48,9 +48,11 @@ If you do not want to install, you can run `RemoteTouchpad.exe` directly.
    tray (right-click the tray icon to quit); paired phones are listed under **Devices**.
 3. Open the Android app.
 4. Connect by either:
-	- Scan/auto-discovery, or
+	- **Scan QR code**: point the phone at the QR on the PC's Home page. It connects and pairs
+	  in one step, with nothing to type (allow camera access when asked), or
+	- Auto-discovery: tap your PC in the list of nearby servers, or
 	- Enter the PC IP and port manually.
-5. The first time, the phone asks for a **6-digit PIN** — type the PIN shown in the Windows
+5. The first time (unless you scanned the QR), the phone asks for a **6-digit PIN** — type the PIN shown in the Windows
    app. The phone is remembered after that and reconnects on its own. Use **Devices** in the
    Windows app to disconnect or forget a phone.
 6. After connection, use:

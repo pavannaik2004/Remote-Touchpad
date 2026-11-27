@@ -189,6 +189,17 @@ Three guards do that, and all three matter:
 reconnect timers and orphaned socket callbacks so a rapid connect/disconnect cycle cannot spawn
 duplicate sockets.
 
+`ConnectScreen` also has **Scan QR code** (`screens/qr_scan_screen.dart`, `showQrScanner`): a
+`mobile_scanner` view that pops **once** with the first code `models/rtp_link.dart:RtpLink.parse`
+accepts — the server's `rtp://<ip>:<port>?pin=<pin>&name=<host>` from `gui/controller.py:qr_text`.
+`MobileScanner` is given no controller on purpose: only then does it pause and resume the camera with
+the app lifecycle itself. The manifest has the CAMERA permission with the camera feature marked not
+required. Tests swap the camera for a stand-in via `scannerBuilder`. Typed, discovered and scanned
+connects all run `services/pairing_flow.dart:connectWithPairing`: the saved token first (it works
+without rotating the PC's PIN), then on `unknown_device` the scanned PIN once, then the PIN dialog —
+with "PIN changed" copy when the scanned PIN got `bad_pin`, because the PIN rotates on every server
+start and every pair.
+
 `TouchpadScreen` owns **no** gesture state. It forwards `Contact`s to
 `services/gesture_recognizer.dart` and serialises the typed events that come back
 (`services/gesture_events.dart`). A 120 Hz `Timer.periodic` advances a monotonic `_clock` and drives
