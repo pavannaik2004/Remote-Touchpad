@@ -29,6 +29,7 @@ from server.action_executor import ActionExecutor
 from server.auth import Authenticator, PinManager, TrustedDeviceStore
 from server.broadcast import BroadcastService
 from server.clipboard import ClipboardService
+from server.file_receiver import FileReceiver
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServerThread
 from utils.logger import get_logger
@@ -61,6 +62,7 @@ class ServerController(QObject):
     device_paired = Signal(str)      # device name
     error = Signal(str)
     laser_changed = Signal(bool)     # the phone's Presentation tab laser
+    file_received = Signal(str, str, int)   # saved name, full path, size
 
     # Server-thread → GUI-thread hops.
     _ready = Signal(int, int)        # generation, bound port
@@ -69,6 +71,7 @@ class ServerController(QObject):
     _paired = Signal(str)
     _pin = Signal(str)
     _laser = Signal(int, bool)       # generation, on
+    _file_saved = Signal(str, str, int)
 
     def __init__(
         self,
@@ -79,6 +82,7 @@ class ServerController(QObject):
         broadcast_factory: Optional[Callable[..., Any]] = None,
         parent: Optional[QObject] = None,
         clipboard_factory: Optional[Callable[[], Any]] = None,
+        file_receiver_factory: Optional[Callable[..., Any]] = None,
     ) -> None:
         super().__init__(parent)
         self._log = get_logger("Controller")
@@ -87,6 +91,7 @@ class ServerController(QObject):
         self._executor_factory = executor_factory or ActionExecutor
         self._broadcast_factory = broadcast_factory or BroadcastService
         self._clipboard_factory = clipboard_factory or ClipboardService
+        self._file_receiver_factory = file_receiver_factory or FileReceiver
 
         self._store = TrustedDeviceStore(trusted_path)
         self._pins = PinManager(on_change=self._pin.emit)
@@ -100,6 +105,7 @@ class ServerController(QObject):
         self._thread: Optional[WebSocketServerThread] = None
         self._broadcast: Any = None
         self._clipboard: Any = None
+        self._files: Any = None
         self._bound_port: Optional[int] = None
 
         self.local_ip = _get_local_ip()
@@ -111,6 +117,7 @@ class ServerController(QObject):
         self._paired.connect(self._on_paired)
         self._pin.connect(self.pin_changed)
         self._laser.connect(self._on_laser)
+        self._file_saved.connect(self.file_received)
 
     # ── Properties ────────────────────────────────────────────────────────────
 
@@ -161,8 +168,13 @@ class ServerController(QObject):
             executor.sensitivity = self._settings.sensitivity
             executor.on_laser_change = lambda on: self._laser.emit(gen, on)
             clipboard = self._clipboard_factory()
+            # on_saved runs on the receiver's worker; the signal queues it
+            # onto the GUI thread.
+            files = self._file_receiver_factory(
+                on_saved=lambda name, path, size, _device:
+                    self._file_saved.emit(name, path, size))
             thread = WebSocketServerThread(
-                CommandParser(executor, clipboard=clipboard), self._auth,
+                CommandParser(executor, clipboard=clipboard, files=files), self._auth,
                 host=self._host, port=self._settings.port,
                 server_name=self.hostname,
                 on_ready=on_ready, on_sessions_changed=self._sessions.emit,
@@ -176,6 +188,7 @@ class ServerController(QObject):
         holder["thread"] = thread
         self._executor, self._thread = executor, thread
         self._clipboard = clipboard
+        self._files = files
         self._set_state("starting")
         self._log.info("Starting server on port %d…", self._settings.port)
 
@@ -217,8 +230,13 @@ class ServerController(QObject):
                 self._clipboard.shutdown()
             except Exception as exc:
                 self._log.error("Error stopping clipboard: %s", exc)
+        if self._files is not None:
+            try:
+                self._files.shutdown()
+            except Exception as exc:
+                self._log.error("Error stopping file receiver: %s", exc)
         self._thread = self._broadcast = self._executor = None
-        self._clipboard = None
+        self._clipboard = self._files = None
         self._bound_port = None
 
     def _on_ready(self, gen: int, port: int) -> None:

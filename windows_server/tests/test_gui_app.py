@@ -171,3 +171,30 @@ def test_laser_signal_drives_overlay(qtbot, shell_factory):
 def test_laser_overlay_is_owned_by_the_window(qtbot, shell_factory):
     shell = shell_factory()
     assert shell.laser.parent() is shell.window
+
+
+def test_file_received_shows_tray_message(qtbot, shell_factory):
+    shell = shell_factory()
+    shell.controller.file_received.emit("photo.jpg", "C:/d/photo.jpg", 2_411_724)
+    assert ("File received", "photo.jpg (2.3 MB)") in shell.messages
+
+
+def test_clicking_the_file_message_reveals_it(qtbot, shell_factory, monkeypatch):
+    import gui.application as app_mod
+    revealed = []
+    monkeypatch.setattr(app_mod, "reveal_in_explorer", revealed.append)
+    shell = shell_factory()
+    shell.controller.file_received.emit("photo.jpg", "C:/d/photo.jpg", 10)
+    shell.tray.messageClicked.emit()
+    assert revealed == ["C:/d/photo.jpg"]
+
+
+def test_clicking_another_message_reveals_nothing(qtbot, shell_factory, monkeypatch):
+    import gui.application as app_mod
+    revealed = []
+    monkeypatch.setattr(app_mod, "reveal_in_explorer", revealed.append)
+    shell = shell_factory()
+    shell.controller.file_received.emit("photo.jpg", "C:/d/photo.jpg", 10)
+    shell.controller.device_paired.emit("Pixel")
+    shell.tray.messageClicked.emit()
+    assert revealed == []

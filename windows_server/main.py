@@ -41,6 +41,7 @@ from server.action_executor import ActionExecutor
 from server.auth import Authenticator, PinManager, TrustedDeviceStore
 from server.broadcast import BroadcastService
 from server.clipboard import ClipboardService
+from server.file_receiver import FileReceiver
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServer
 from utils.logger import get_logger
@@ -86,9 +87,10 @@ def _trusted_file() -> str:
 
 
 async def _run_server(host: str, port: int, executor: ActionExecutor,
-                      auth: Authenticator, clipboard: ClipboardService) -> None:
+                      auth: Authenticator, clipboard: ClipboardService,
+                      files: FileReceiver) -> None:
     """Async entry point: build the chain and run the WS server forever."""
-    parser = CommandParser(executor, clipboard=clipboard)
+    parser = CommandParser(executor, clipboard=clipboard, files=files)
     server = WebSocketServer(parser, auth, host=host, port=port)
     await server.start()
 
@@ -113,6 +115,7 @@ def main() -> None:
 
     executor = ActionExecutor()
     clipboard = ClipboardService()
+    files = FileReceiver()   # logs each received file
 
     # UDP broadcast runs on a daemon thread so the phone can auto-discover
     broadcast = BroadcastService(
@@ -123,7 +126,7 @@ def main() -> None:
 
     try:
         asyncio.run(_run_server(host=args.host, port=args.port, executor=executor,
-                                auth=auth, clipboard=clipboard))
+                                auth=auth, clipboard=clipboard, files=files))
     except KeyboardInterrupt:
         log.info("Shutdown requested by user (Ctrl+C).")
     except OSError as exc:
@@ -132,6 +135,7 @@ def main() -> None:
     finally:
         broadcast.stop()
         clipboard.shutdown()
+        files.shutdown()
         executor.release_all()
         executor.shutdown()
         log.info("Server exited.")

@@ -10,6 +10,7 @@ settings file and ``--minimized``.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import traceback
 from typing import Callable, Optional
@@ -27,9 +28,18 @@ from gui.paths import SETTINGS_FILE, TRUSTED_FILE
 from gui.settings_store import Settings, load_settings, save_settings
 from gui.theme import apply_theme
 from gui.tray import TrayIcon
+from server.file_receiver import format_size
 from utils.logger import get_logger
 
 INSTANCE_NAME = f"RemoteTouchpad-{os.environ.get('USERNAME', 'user')}"
+
+
+def reveal_in_explorer(path: str) -> None:
+    """Open Explorer on the folder with ``path`` selected."""
+    try:
+        subprocess.Popen(f'explorer /select,"{os.path.normpath(path)}"')
+    except OSError as exc:
+        get_logger("AppShell").warning("Could not open Explorer: %s", exc)
 
 
 class AppShell:
@@ -53,6 +63,11 @@ class AppShell:
         self.tray.open_requested.connect(self.window.show_and_raise)
         self.tray.quit_requested.connect(self.quit)
         controller.device_paired.connect(self._on_paired)
+        controller.file_received.connect(self._on_file_received)
+        # Clicking a balloon opens the received file's folder, but only if
+        # the balloon on screen is the file one.
+        self._reveal_path: Optional[str] = None
+        self.tray.messageClicked.connect(self._on_message_clicked)
         controller.error.connect(self._on_error)
 
         if QSystemTrayIcon.isSystemTrayAvailable():
@@ -71,21 +86,34 @@ class AppShell:
     def _on_hidden_to_tray(self) -> None:
         if not self._told_about_tray:
             self._told_about_tray = True
-            self.tray.showMessage(
+            self._notify(
                 "Still running",
                 "Remote Touchpad keeps running in the tray. "
                 "Right-click the icon to quit.",
             )
 
     def _on_paired(self, name: str) -> None:
-        self.tray.showMessage("Phone paired", f"{name} can now control this PC")
+        self._notify("Phone paired", f"{name} can now control this PC")
+
+    def _on_file_received(self, name: str, path: str, size: int) -> None:
+        self._notify("File received", f"{name} ({format_size(size)})", reveal=path)
+
+    def _on_message_clicked(self) -> None:
+        if self._reveal_path is not None:
+            reveal_in_explorer(self._reveal_path)
+
+    def _notify(self, title: str, text: str,
+                icon: QSystemTrayIcon.MessageIcon = QSystemTrayIcon.MessageIcon.Information,
+                reveal: Optional[str] = None) -> None:
+        self._reveal_path = reveal
+        self.tray.showMessage(title, text, icon)
 
     def _on_error(self, message: str) -> None:
         if self.window.isVisible():
             QMessageBox.critical(self.window, "Server didn't start", message)
         else:
-            self.tray.showMessage("Server didn't start", message,
-                                  QSystemTrayIcon.MessageIcon.Warning)
+            self._notify("Server didn't start", message,
+                         QSystemTrayIcon.MessageIcon.Warning)
 
 
 def run(argv: list[str]) -> int:

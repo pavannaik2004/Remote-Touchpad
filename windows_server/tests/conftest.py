@@ -28,7 +28,8 @@ def make_controller(qtbot, tmp_path):
     """Build ServerControllers wired to fakes; all are stopped at teardown."""
     from gui.controller import ServerController
     from gui.settings_store import Settings
-    from tests.fakes import FakeBroadcast, FakeClipboard, FakeExecutor
+    from tests.fakes import (FakeBroadcast, FakeClipboard, FakeExecutor,
+                             FakeFileReceiver)
 
     made = []
 
@@ -42,6 +43,7 @@ def make_controller(qtbot, tmp_path):
             settings or Settings(port=0), str(tmp_path / f"trusted{len(made)}.json"),
             executor_factory=exec_factory, host="127.0.0.1",
             broadcast_factory=FakeBroadcast, clipboard_factory=FakeClipboard,
+            file_receiver_factory=FakeFileReceiver,
         )
         made.append(c)
         return c

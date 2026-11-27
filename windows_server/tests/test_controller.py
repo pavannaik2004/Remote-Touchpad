@@ -8,7 +8,7 @@ from websockets.sync.client import connect
 
 from gui.controller import ServerController
 from gui.settings_store import Settings
-from tests.fakes import FakeBroadcast, FakeClipboard, FakeExecutor
+from tests.fakes import FakeBroadcast, FakeClipboard, FakeExecutor, FakeFileReceiver
 
 
 def free_port() -> int:
@@ -30,7 +30,12 @@ def clips():
 
 
 @pytest.fixture
-def ctrl(qtbot, tmp_path, made, clips):
+def receivers():
+    return []
+
+
+@pytest.fixture
+def ctrl(qtbot, tmp_path, made, clips, receivers):
     def factory():
         ex = FakeExecutor()
         made.append(ex)
@@ -40,10 +45,16 @@ def ctrl(qtbot, tmp_path, made, clips):
         clip = FakeClipboard()
         clips.append(clip)
         return clip
+
+    def file_factory(**kwargs):
+        rx = FakeFileReceiver(**kwargs)
+        receivers.append(rx)
+        return rx
     c = ServerController(
         Settings(port=0), str(tmp_path / "trusted.json"),
         executor_factory=factory, host="127.0.0.1",
         broadcast_factory=FakeBroadcast, clipboard_factory=clip_factory,
+        file_receiver_factory=file_factory,
     )
     yield c
     c.stop()
@@ -248,5 +259,33 @@ def test_clipboard_packets_reach_the_controllers_clipboard(qtbot, ctrl, clips):
         ws.send(json.dumps({"type": "clipboard_get"}))
         assert json.loads(ws.recv(timeout=3)) == {
             "type": "clipboard", "text": "pc text", "truncated": False}
+    finally:
+        ws.close()
+
+
+def test_stop_shuts_the_file_receiver_down(qtbot, ctrl, receivers):
+    start_running(qtbot, ctrl)
+    ctrl.stop()
+    assert receivers[-1].calls[-1] == ("shutdown", ())
+
+
+def test_file_saved_on_the_worker_reaches_the_gui_signal(qtbot, ctrl, receivers):
+    import threading
+    start_running(qtbot, ctrl)
+    with qtbot.waitSignal(ctrl.file_received, timeout=3000) as sig:
+        t = threading.Thread(target=receivers[-1].on_saved,
+                             args=("a.jpg", "C:/x/a.jpg", 10, "Pixel"))
+        t.start()
+        t.join()
+    assert sig.args == ["a.jpg", "C:/x/a.jpg", 10]
+
+
+def test_file_packets_reach_the_controllers_receiver(qtbot, ctrl, receivers):
+    start_running(qtbot, ctrl)
+    ws = pair_client(ctrl)
+    try:
+        ws.send(json.dumps({"type": "file_end", "id": "f1"}))
+        qtbot.waitUntil(lambda: any(c[0] == "end" for c in receivers[-1].calls),
+                        timeout=3000)
     finally:
         ws.close()
