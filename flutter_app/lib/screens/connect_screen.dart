@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/shortcuts_store.dart';
 import '../models/tab_model.dart';
+import '../services/pairing_flow.dart';
 import '../services/websocket_service.dart';
 import '../services/udp_discovery_service.dart';
 import '../theme.dart';
@@ -105,7 +106,9 @@ class _ConnectScreenState extends State<ConnectScreen>
     await _connect();
   }
 
-  Future<void> _connect() async {
+  /// Connects to the address in the fields. [scannedPin] comes from the PC's
+  /// QR code and pairs this phone without asking, if its token is unknown.
+  Future<void> _connect({String? scannedPin}) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
 
@@ -117,13 +120,22 @@ class _ConnectScreenState extends State<ConnectScreen>
       _errorMessage = null;
     });
 
-    // First try the saved pairing token; if the PC doesn't know this phone,
-    // ask for the PIN and retry until it pairs, the user cancels, or the PC
-    // locks us out.
-    String? pin;
-    while (true) {
-      try {
-        await _wsService.connect(ip, port, pin: pin);
+    final outcome = await connectWithPairing(
+      attempt: (pin) => _wsService.connect(ip, port, pin: pin),
+      askPin: (error) async {
+        if (!mounted) return null;
+        if (error != null) HapticFeedback.heavyImpact();
+        return showPinDialog(
+          context,
+          error: error,
+          serverName: _wsService.serverName,
+        );
+      },
+      scannedPin: scannedPin,
+    );
+
+    switch (outcome) {
+      case PairingConnected():
         await _savePrefs(ip, port);
         final prefs = await SharedPreferences.getInstance();
         final tabs = TabsController(prefs);
@@ -142,38 +154,15 @@ class _ConnectScreenState extends State<ConnectScreen>
             ),
           );
         }
-        return;
-      } on AuthException catch (e) {
-        final String? pinError;
-        switch (e.reason) {
-          case 'unknown_device':
-            pinError = null;
-          case 'bad_pin':
-            pinError = 'Wrong PIN — check the number on your PC';
-          case 'locked':
-            _connectFailed('Too many wrong attempts. Try again in a minute.');
-            return;
-          default:
-            _connectFailed('The PC refused the connection.');
-            return;
-        }
-        if (!mounted) return;
-        if (pinError != null) HapticFeedback.heavyImpact();
-        pin = await showPinDialog(
-          context,
-          error: pinError,
-          serverName: _wsService.serverName,
-        );
-        if (pin == null) {
-          _connectFailed(null); // cancelled
-          return;
-        }
-      } catch (e) {
+      case PairingCancelled():
+        _connectFailed(null);
+      case PairingRefused(:final message):
+        _connectFailed(message);
+      case PairingUnreachable(:final error):
         _connectFailed(
-          'Could not connect to $ip:$port\n${e.toString().split('\n').first}',
+          'Could not connect to $ip:$port\n'
+          '${error.toString().split('\n').first}',
         );
-        return;
-      }
     }
   }
 
@@ -290,7 +279,7 @@ class _ConnectScreenState extends State<ConnectScreen>
 
                   // Connect button
                   ElevatedButton(
-                    onPressed: _connecting ? null : _connect,
+                    onPressed: _connecting ? null : () => _connect(),
                     child: _connecting
                         ? const SizedBox(
                             width: 20,
