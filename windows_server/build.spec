@@ -42,6 +42,8 @@ a = Analysis(
         "win32api",
         "win32con",
         "win32gui",
+        # pywin32 – server/clipboard.py (Clipboard tab), imported lazily
+        "win32clipboard",
         # Qt GUI (PySide6) and QR rendering
         "PySide6.QtCore",
         "PySide6.QtGui",
