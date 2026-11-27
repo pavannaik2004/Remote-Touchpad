@@ -302,7 +302,7 @@ def test_shutdown_deletes_open_parts(tmp_path):
 
 
 def test_leftover_parts_are_swept_on_start(tmp_path):
-    (tmp_path / ("~old" + PART_SUFFIX)).write_bytes(b"junk")
+    (tmp_path / ("~0123456789abcdef" + PART_SUFFIX)).write_bytes(b"junk")
     (tmp_path / "keep.txt").write_bytes(b"keep")
     FileReceiver(dest_dir=str(tmp_path), start_thread=False)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.txt"]
@@ -343,3 +343,12 @@ def test_worker_thread_processes_jobs(tmp_path):
         assert (tmp_path / "a.txt").read_bytes() == b"hi"
     finally:
         r.shutdown()
+
+
+def test_sweep_spares_a_received_file_that_ends_in_rtp_part(tmp_path):
+    s = RecordingSession()
+    r = FileReceiver(dest_dir=str(tmp_path), start_thread=False)
+    send_file(r, s, "f1", "notes.rtp.part", b"mine")
+    assert (tmp_path / "notes.rtp.part").read_bytes() == b"mine"
+    FileReceiver(dest_dir=str(tmp_path), start_thread=False)   # next start
+    assert (tmp_path / "notes.rtp.part").read_bytes() == b"mine"

@@ -43,6 +43,7 @@ import base64
 import binascii
 import os
 import queue
+import re
 import secrets
 import shutil
 import threading
@@ -60,6 +61,9 @@ PART_SUFFIX = ".rtp.part"
 MAX_NAME_UNITS = 180                   # UTF-16 units; room for folder + " (n)"
 _MAX_EXT_CHARS = 16
 _MAX_SUFFIX_TRIES = 1000
+
+# Only our own partials: a received file may legitimately end in ".rtp.part".
+_PART_RE = re.compile(r"~[0-9a-f]{16}" + re.escape(PART_SUFFIX))
 
 _FORBIDDEN = set('<>:"/\\|?*')
 _RESERVED = {"CON", "PRN", "AUX", "NUL",
@@ -261,7 +265,7 @@ class FileReceiver:
         except OSError:
             return
         for n in names:
-            if n.endswith(PART_SUFFIX):
+            if _PART_RE.fullmatch(n):
                 try:
                     os.remove(os.path.join(self._dest, n))
                 except OSError as exc:
