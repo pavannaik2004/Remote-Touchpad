@@ -28,6 +28,7 @@ from gui.settings_store import Settings
 from server.action_executor import ActionExecutor
 from server.auth import Authenticator, PinManager, TrustedDeviceStore
 from server.broadcast import BroadcastService
+from server.clipboard import ClipboardService
 from server.command_parser import CommandParser
 from server.ws_server import WebSocketServerThread
 from utils.logger import get_logger
@@ -77,6 +78,7 @@ class ServerController(QObject):
         host: str = config.HOST,
         broadcast_factory: Optional[Callable[..., Any]] = None,
         parent: Optional[QObject] = None,
+        clipboard_factory: Optional[Callable[[], Any]] = None,
     ) -> None:
         super().__init__(parent)
         self._log = get_logger("Controller")
@@ -84,6 +86,7 @@ class ServerController(QObject):
         self._host = host
         self._executor_factory = executor_factory or ActionExecutor
         self._broadcast_factory = broadcast_factory or BroadcastService
+        self._clipboard_factory = clipboard_factory or ClipboardService
 
         self._store = TrustedDeviceStore(trusted_path)
         self._pins = PinManager(on_change=self._pin.emit)
@@ -96,6 +99,7 @@ class ServerController(QObject):
         self._executor: Any = None
         self._thread: Optional[WebSocketServerThread] = None
         self._broadcast: Any = None
+        self._clipboard: Any = None
         self._bound_port: Optional[int] = None
 
         self.local_ip = _get_local_ip()
@@ -156,8 +160,9 @@ class ServerController(QObject):
             executor = self._executor_factory()
             executor.sensitivity = self._settings.sensitivity
             executor.on_laser_change = lambda on: self._laser.emit(gen, on)
+            clipboard = self._clipboard_factory()
             thread = WebSocketServerThread(
-                CommandParser(executor), self._auth,
+                CommandParser(executor, clipboard=clipboard), self._auth,
                 host=self._host, port=self._settings.port,
                 server_name=self.hostname,
                 on_ready=on_ready, on_sessions_changed=self._sessions.emit,
@@ -170,6 +175,7 @@ class ServerController(QObject):
 
         holder["thread"] = thread
         self._executor, self._thread = executor, thread
+        self._clipboard = clipboard
         self._set_state("starting")
         self._log.info("Starting server on port %d…", self._settings.port)
 
@@ -206,7 +212,13 @@ class ServerController(QObject):
             # Directly, not via the executor's callback: the dot must go even
             # if release_all() failed part-way.
             self.laser_changed.emit(False)
+        if self._clipboard is not None:
+            try:
+                self._clipboard.shutdown()
+            except Exception as exc:
+                self._log.error("Error stopping clipboard: %s", exc)
         self._thread = self._broadcast = self._executor = None
+        self._clipboard = None
         self._bound_port = None
 
     def _on_ready(self, gen: int, port: int) -> None:

@@ -8,7 +8,7 @@ from websockets.sync.client import connect
 
 from gui.controller import ServerController
 from gui.settings_store import Settings
-from tests.fakes import FakeBroadcast, FakeExecutor
+from tests.fakes import FakeBroadcast, FakeClipboard, FakeExecutor
 
 
 def free_port() -> int:
@@ -25,15 +25,25 @@ def made():
 
 
 @pytest.fixture
-def ctrl(qtbot, tmp_path, made):
+def clips():
+    return []
+
+
+@pytest.fixture
+def ctrl(qtbot, tmp_path, made, clips):
     def factory():
         ex = FakeExecutor()
         made.append(ex)
         return ex
+
+    def clip_factory():
+        clip = FakeClipboard()
+        clips.append(clip)
+        return clip
     c = ServerController(
         Settings(port=0), str(tmp_path / "trusted.json"),
         executor_factory=factory, host="127.0.0.1",
-        broadcast_factory=FakeBroadcast,
+        broadcast_factory=FakeBroadcast, clipboard_factory=clip_factory,
     )
     yield c
     c.stop()
@@ -214,3 +224,29 @@ def test_stop_emits_laser_off(qtbot, ctrl):
     with qtbot.waitSignal(ctrl.laser_changed, timeout=2000) as sig:
         ctrl.stop()
     assert sig.args == [False]
+
+
+def test_stop_shuts_the_clipboard_down(qtbot, ctrl, clips):
+    start_running(qtbot, ctrl)
+    ctrl.stop()
+    assert clips[-1].calls[-1] == ("shutdown", ())
+
+
+def test_restart_builds_a_fresh_clipboard(qtbot, ctrl, clips):
+    start_running(qtbot, ctrl)
+    ctrl.stop()
+    start_running(qtbot, ctrl)
+    assert len(clips) == 2
+    assert ("shutdown", ()) in clips[0].calls
+    assert ("shutdown", ()) not in clips[1].calls
+
+
+def test_clipboard_packets_reach_the_controllers_clipboard(qtbot, ctrl, clips):
+    start_running(qtbot, ctrl)
+    ws = pair_client(ctrl)
+    try:
+        ws.send(json.dumps({"type": "clipboard_get"}))
+        assert json.loads(ws.recv(timeout=3)) == {
+            "type": "clipboard", "text": "pc text", "truncated": False}
+    finally:
+        ws.close()
