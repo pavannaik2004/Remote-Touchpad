@@ -55,6 +55,15 @@ enum ConnStatus { connecting, connected, reconnecting, unauthorized, disconnecte
 ///   {"type":"key_down",     "key":<String>}  // hold a key; re-sent every 0.5 s
 ///   {"type":"key_up",       "key":<String>}  // while held. The PC releases a
 ///                                    // key not refreshed for 1.5 s
+///   {"type":"clipboard_set",   "text":<String>}  // phone text → PC clipboard
+///   {"type":"clipboard_get"}                     // ask for the PC clipboard
+///   {"type":"clipboard_watch", "on":<bool>}      // push PC copies to us
+///
+/// After auth_ok, PC → phone:
+///   {"type":"clipboard", "text":<String>, "truncated":<bool>}
+///                    // answers clipboard_get ("" = no text on the PC) and is
+///                    // pushed on each PC copy while watching. Both sides cut
+///                    // clipboard frames to 64 KB, the PC's frame limit.
 /// ```
 /// PC → phone frames after auth_ok arrive on [messages].
 ///

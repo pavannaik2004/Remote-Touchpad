@@ -8,7 +8,9 @@ import '../models/shortcuts_store.dart';
 import '../models/tab_model.dart';
 import '../services/websocket_service.dart';
 import '../theme.dart';
+import '../models/clipboard_sync.dart';
 import '../widgets/air_mouse_body.dart';
+import '../widgets/clipboard_body.dart';
 import '../widgets/gamepad_body.dart';
 import '../widgets/keyboard_panel.dart';
 import '../widgets/media_body.dart';
@@ -58,6 +60,10 @@ class _HomeShellState extends State<HomeShell> {
   late final AppLifecycleListener _lifecycle;
   StreamSubscription<bool>? _connSub;
   StreamSubscription<ConnStatus>? _statusSub;
+
+  /// The Clipboard tab's history. Held here, not in the body, so it
+  /// survives a tab switch (which disposes the body).
+  final _clipHistory = ClipboardHistory();
 
   TabsController get _tabs => widget.tabs;
 
@@ -230,7 +236,14 @@ class _HomeShellState extends State<HomeShell> {
           send: _send,
           tabs: _tabs,
         ),
-      TabKind.clipboard => const SizedBox.expand(),
+      TabKind.clipboard => ClipboardBody(
+          key: const ValueKey(TabKind.clipboard),
+          send: _send,
+          connected: _connected,
+          messages: widget.wsService.messages,
+          tabs: _tabs,
+          history: _clipHistory,
+        ),
     };
   }
 
@@ -250,6 +263,7 @@ class _HomeShellState extends State<HomeShell> {
     _tabs.removeListener(_onTabsChanged);
     _connSub?.cancel();
     _statusSub?.cancel();
+    _clipHistory.dispose();
     super.dispose();
   }
 }

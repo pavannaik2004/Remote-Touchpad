@@ -4,6 +4,7 @@ import 'package:remote_touchpad/models/shortcuts_store.dart';
 import 'package:remote_touchpad/models/tab_model.dart';
 import 'package:remote_touchpad/screens/home_shell.dart';
 import 'package:remote_touchpad/services/websocket_service.dart';
+import 'package:remote_touchpad/widgets/clipboard_body.dart';
 import 'package:remote_touchpad/widgets/gamepad_body.dart';
 import 'package:remote_touchpad/widgets/media_body.dart';
 import 'package:remote_touchpad/widgets/numpad_body.dart';
@@ -89,6 +90,15 @@ void main() {
   testWidgets('touchpad tab offers sensitivity', (tester) async {
     await pumpShell(tester);
     expect(find.byTooltip('Sensitivity'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('clipboard tab builds ClipboardBody and hides sensitivity',
+      (tester) async {
+    tabs.open(TabKind.clipboard);
+    await pumpShell(tester);
+    expect(find.byType(ClipboardBody), findsOneWidget);
+    expect(find.byTooltip('Sensitivity'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
