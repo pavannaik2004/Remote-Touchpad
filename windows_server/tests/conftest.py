@@ -3,9 +3,24 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import gc  # noqa: E402
 import json  # noqa: E402
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _collect_garbage_on_the_main_thread():
+    """Free each test's cyclic garbage here, on the GUI thread.
+
+    Controllers and tray menus end up in reference cycles. Left to the
+    cyclic GC, they are freed by whichever thread next trips a collection,
+    often a later test's ServerThread, and destroying Qt objects there
+    intermittently deadlocks the suite (seen inside Thread.start(), with the
+    new thread stuck in a GC triggered by asyncio.new_event_loop()).
+    """
+    yield
+    gc.collect()
 
 
 @pytest.fixture
