@@ -39,7 +39,12 @@ enum TabKind {
     movesCursor: false,
   ),
   numpad(label: 'Numpad', icon: Icons.dialpad, movesCursor: false),
-  gamepad(label: 'Gamepad', icon: Icons.sports_esports, movesCursor: false);
+  gamepad(label: 'Gamepad', icon: Icons.sports_esports, movesCursor: false),
+  clipboard(
+    label: 'Clipboard',
+    icon: Icons.content_paste,
+    movesCursor: false,
+  );
 
   const TabKind({
     required this.label,
@@ -88,6 +93,7 @@ class TabsController extends ChangeNotifier {
   static const _activeKey = 'tabs.active';
   static const _laserKey = 'presentation.laser';
   static const _gamepadLayoutKey = 'gamepad.layout';
+  static const _clipboardAutoKey = 'clipboard.auto';
   static const _default = TabKind.touchpad;
   static String _sensitivityKey(TabKind kind) => 'sensitivity.${kind.name}';
 
@@ -179,6 +185,19 @@ class TabsController extends ChangeNotifier {
   void setGamepadLayout(GamepadLayout layout) {
     if (layout == gamepadLayout) return;
     unawaited(_prefs.setString(_gamepadLayoutKey, layout.name));
+    notifyListeners();
+  }
+
+  /// Whether the Clipboard tab pushes every PC copy to the phone. Defaults
+  /// to on (opening the tab is the opt-in); a non-bool reads as on.
+  bool get clipboardAutoReceive {
+    final v = _prefs.get(_clipboardAutoKey);
+    return v is bool ? v : true;
+  }
+
+  void setClipboardAutoReceive(bool on) {
+    if (on == clipboardAutoReceive) return;
+    unawaited(_prefs.setBool(_clipboardAutoKey, on));
     notifyListeners();
   }
 

@@ -230,6 +230,7 @@ class _HomeShellState extends State<HomeShell> {
           send: _send,
           tabs: _tabs,
         ),
+      TabKind.clipboard => const SizedBox.expand(),
     };
   }
 

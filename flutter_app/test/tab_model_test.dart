@@ -191,4 +191,25 @@ void main() {
       expect(c.gamepadLayout, GamepadLayout.arrows);
     }
   });
+
+  test('clipboard is a button-only kind', () {
+    expect(TabKind.clipboard.movesCursor, isFalse);
+    expect(TabKind.clipboard.name, 'clipboard');
+  });
+
+  test('clipboard auto-receive defaults on and persists', () async {
+    final c = await _controller();
+    expect(c.clipboardAutoReceive, isTrue);
+    var calls = 0;
+    c.addListener(() => calls++);
+    c.setClipboardAutoReceive(false);
+    expect(c.clipboardAutoReceive, isFalse);
+    expect(calls, 1);
+    expect((await _restart()).clipboardAutoReceive, isFalse);
+  });
+
+  test('corrupt auto-receive pref reads as on', () async {
+    final c = await _controller({'clipboard.auto': 'no'});
+    expect(c.clipboardAutoReceive, isTrue);
+  });
 }
