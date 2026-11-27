@@ -212,4 +212,18 @@ void main() {
     final c = await _controller({'clipboard.auto': 'no'});
     expect(c.clipboardAutoReceive, isTrue);
   });
+
+  test('sendFile is a button-only kind', () {
+    expect(TabKind.sendFile.movesCursor, isFalse);
+    expect(TabKind.sendFile.name, 'sendFile');
+    expect(TabKind.sendFile.label, 'Send file');
+  });
+
+  test('sendFile tab restores after restart', () async {
+    final c = await _controller();
+    c.open(TabKind.sendFile);
+    final r = await _restart();
+    expect(r.tabs, contains(TabKind.sendFile));
+    expect(r.active, TabKind.sendFile);
+  });
 }

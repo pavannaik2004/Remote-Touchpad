@@ -58,12 +58,22 @@ enum ConnStatus { connecting, connected, reconnecting, unauthorized, disconnecte
 ///   {"type":"clipboard_set",   "text":<String>}  // phone text → PC clipboard
 ///   {"type":"clipboard_get"}                     // ask for the PC clipboard
 ///   {"type":"clipboard_watch", "on":<bool>}      // push PC copies to us
+///   {"type":"file_start",  "id":<String>, "name":<String>, "size":<int>}
+///   {"type":"file_chunk",  "id":<String>, "seq":<int>, "data":<base64>}
+///   {"type":"file_end",    "id":<String>}
+///   {"type":"file_cancel", "id":<String>}
+///                    // services/file_sender.dart: ≤ 32 KB raw per chunk,
+///                    // ≤ 4 unacked, 2 GiB max per file
 ///
 /// After auth_ok, PC → phone:
 ///   {"type":"clipboard", "text":<String>, "truncated":<bool>}
 ///                    // answers clipboard_get ("" = no text on the PC) and is
 ///                    // pushed on each PC copy while watching. Both sides cut
 ///                    // clipboard frames to 64 KB, the PC's frame limit.
+///   {"type":"file_ack",   "id":<String>, "seq":<int>}   // chunk written
+///   {"type":"file_saved", "id":<String>, "name":<String>, "path":<String>}
+///   {"type":"file_error", "id":<String>, "reason":"bad_request"|"too_large"|
+///        "no_space"|"busy"|"bad_sequence"|"size_mismatch"|"write_failed"}
 /// ```
 /// PC → phone frames after auth_ok arrive on [messages].
 ///

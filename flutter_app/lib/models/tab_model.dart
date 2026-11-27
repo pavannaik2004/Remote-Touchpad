@@ -44,6 +44,11 @@ enum TabKind {
     label: 'Clipboard',
     icon: Icons.content_paste,
     movesCursor: false,
+  ),
+  sendFile(
+    label: 'Send file',
+    icon: Icons.upload_file,
+    movesCursor: false,
   );
 
   const TabKind({

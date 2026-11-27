@@ -244,6 +244,7 @@ class _HomeShellState extends State<HomeShell> {
           tabs: _tabs,
           history: _clipHistory,
         ),
+      TabKind.sendFile => const SizedBox.expand(),
     };
   }
 
