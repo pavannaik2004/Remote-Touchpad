@@ -6,9 +6,14 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../models/rtp_link.dart';
 
 /// Builds the camera view; calls `onCode` with the raw text of every code it
-/// sees. Tests pass a stand-in so no camera is needed.
+/// sees, and draws `overlay` (scrim + hint) over the live preview only, never
+/// over a camera error. Tests pass a stand-in so no camera is needed.
 typedef ScannerBuilder =
-    Widget Function(BuildContext context, void Function(String raw) onCode);
+    Widget Function(
+      BuildContext context,
+      void Function(String raw) onCode,
+      Widget overlay,
+    );
 
 /// Opens the scanner. Completes with the first valid connect code, or null
 /// when the user goes back.
@@ -60,7 +65,12 @@ class _QrScanScreenState extends State<QrScanScreen> {
   Timer? _foreignTimer;
 
   void _onCode(String raw) {
-    if (_done || !mounted) return;
+    // After Back (button, gesture or error view) the route keeps the camera
+    // running through its exit animation; a pop from here would then close
+    // the screen underneath instead.
+    if (_done || !mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
+      return;
+    }
     final link = RtpLink.parse(raw);
     if (link == null) {
       _foreignTimer?.cancel();
@@ -74,10 +84,16 @@ class _QrScanScreenState extends State<QrScanScreen> {
     Navigator.of(context).pop(link);
   }
 
-  Widget _camera(BuildContext context, void Function(String) onCode) {
+  Widget _camera(
+    BuildContext context,
+    void Function(String) onCode,
+    Widget overlay,
+  ) {
     // The widget owns its controller, so it pauses and resumes the camera
-    // with the app lifecycle by itself.
+    // with the app lifecycle by itself. It calls overlayBuilder only while
+    // the preview is live, so errors are never drawn under the scrim.
     return MobileScanner(
+      overlayBuilder: (_, _) => overlay,
       onDetect: (capture) {
         for (final barcode in capture.barcodes) {
           final raw = barcode.rawValue;
@@ -100,16 +116,14 @@ class _QrScanScreenState extends State<QrScanScreen> {
   @override
   Widget build(BuildContext context) {
     final builder = widget.scannerBuilder ?? _camera;
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          builder(context, _onCode),
-          const IgnorePointer(child: CustomPaint(painter: _ScrimPainter())),
-          Align(
-            alignment: const Alignment(0, 0.62),
-            child: IgnorePointer(
+    final overlay = SizedBox.expand(
+      child: IgnorePointer(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const CustomPaint(painter: _ScrimPainter()),
+            Align(
+              alignment: const Alignment(0, 0.62),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 40),
                 child: Text(
@@ -122,7 +136,16 @@ class _QrScanScreenState extends State<QrScanScreen> {
                 ),
               ),
             ),
-          ),
+          ],
+        ),
+      ),
+    );
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          builder(context, _onCode, overlay),
           SafeArea(
             child: Align(
               alignment: Alignment.topLeft,
