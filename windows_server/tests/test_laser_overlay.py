@@ -131,7 +131,7 @@ def test_screen_removed_drops_overlay(rig):
 def test_paint_draws_dot_and_fading_trail(rig):
     rig.set_on(True)
     step(rig)                       # (100, 100)
-    step(rig, dt=0.5, to=(300, 100))
+    step(rig, dt=0.5 / 3, to=(300, 100))
     img = rig.overlays[0].grab().toImage()
     dot = img.pixelColor(300, 100)
     assert dot.red() > 200 and dot.alpha() > 200 and dot.green() < 80

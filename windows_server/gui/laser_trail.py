@@ -14,10 +14,10 @@ import math
 from collections import deque
 from typing import Optional
 
-TRAIL_SECONDS = 1.5      # a point is gone this long after the cursor passed it
+TRAIL_SECONDS = 0.5      # a point is gone this long after the cursor passed it
 MIN_STEP = 1.0           # px between stored samples
 DOT_RADIUS = 20.0        # outer glow radius of the dot
-TRAIL_MAX_WIDTH = 10.0   # px, at age 0
+TRAIL_MAX_WIDTH = 5.0    # px, at age 0
 
 Point = tuple[float, float]
 Segment = tuple[Point, Point, float, float]   # p0, p1, alpha 0..1, width px

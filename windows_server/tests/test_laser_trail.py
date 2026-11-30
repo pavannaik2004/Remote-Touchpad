@@ -4,8 +4,8 @@ import pytest
 from gui.laser_trail import TRAIL_SECONDS, LaserTrail
 
 
-def test_trail_lasts_one_and_a_half_seconds():
-    assert TRAIL_SECONDS == 1.5
+def test_trail_lasts_half_a_second():
+    assert TRAIL_SECONDS == 0.5
 
 
 def test_still_cursor_stores_nothing():
@@ -39,20 +39,20 @@ def test_still_cursor_after_fade_is_not_restored():
 def test_alpha_and_width_fall_linearly():
     tr = LaserTrail()
     tr.add(0.0, 0.0, 0.0)
-    tr.add(0.75, 100.0, 0.0)
-    (seg,) = tr.segments(0.75)
+    tr.add(0.25, 100.0, 0.0)
+    (seg,) = tr.segments(0.25)
     p0, p1, alpha, width = seg
     assert (p0, p1) == ((0.0, 0.0), (100.0, 0.0))
-    assert alpha == pytest.approx(0.5)      # age of the older end: 0.75 / 1.5
-    assert width == pytest.approx(5.0)      # TRAIL_MAX_WIDTH * alpha
+    assert alpha == pytest.approx(0.5)      # age of the older end: 0.25 / 0.5
+    assert width == pytest.approx(2.5)      # TRAIL_MAX_WIDTH * alpha
 
 
-def test_segment_gone_at_1_5_s():
+def test_segment_gone_at_0_5_s():
     tr = LaserTrail()
     tr.add(0.0, 0.0, 0.0)
-    tr.add(0.75, 100.0, 0.0)
-    tr.prune(1.5)
-    assert tr.segments(1.5) == []
+    tr.add(0.25, 100.0, 0.0)
+    tr.prune(0.5)
+    assert tr.segments(0.5) == []
 
 
 def test_bounds_covers_trail_and_glow():
