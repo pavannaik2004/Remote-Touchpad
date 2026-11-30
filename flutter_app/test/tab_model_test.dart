@@ -226,4 +226,57 @@ void main() {
     expect(r.tabs, contains(TabKind.sendFile));
     expect(r.active, TabKind.sendFile);
   });
+
+  test('settings is a button-only kind that restores after restart',
+      () async {
+    expect(TabKind.settings.movesCursor, isFalse);
+    expect(TabKind.settings.name, 'settings');
+    final c = await _controller();
+    c.open(TabKind.settings);
+    final r = await _restart();
+    expect(r.active, TabKind.settings);
+  });
+
+  test('gamepad settings have defaults and persist', () async {
+    final c = await _controller();
+    expect(c.gamepadGyro, isFalse);
+    expect(c.gamepadGyroSensitivity, TabsController.gyroSensitivityDefault);
+    expect(c.gamepadGyroInvertX, isFalse);
+    expect(c.gamepadGyroInvertY, isFalse);
+    expect(c.gamepadHaptics, isTrue);
+    expect(c.gamepadEffects, isTrue);
+
+    var notified = 0;
+    c.addListener(() => notified++);
+    c
+      ..setGamepadGyro(true)
+      ..setGamepadGyroSensitivity(2.0)
+      ..setGamepadGyroInvertX(true)
+      ..setGamepadGyroInvertY(true)
+      ..setGamepadHaptics(false)
+      ..setGamepadEffects(false)
+      ..setGamepadEffects(false); // unchanged: no notify
+    expect(notified, 6);
+
+    final r = await _restart();
+    expect(r.gamepadGyro, isTrue);
+    expect(r.gamepadGyroSensitivity, 2.0);
+    expect(r.gamepadGyroInvertX, isTrue);
+    expect(r.gamepadGyroInvertY, isTrue);
+    expect(r.gamepadHaptics, isFalse);
+    expect(r.gamepadEffects, isFalse);
+  });
+
+  test('corrupt or out-of-range gamepad settings fall back safely', () async {
+    final c = await _controller({
+      'gamepad.gyro': 'yes',
+      'gamepad.haptics': 3,
+      'gamepad.gyro.sensitivity': 99.0,
+    });
+    expect(c.gamepadGyro, isFalse);
+    expect(c.gamepadHaptics, isTrue);
+    expect(c.gamepadGyroSensitivity, TabsController.gyroSensitivityMax);
+    c.setGamepadGyroSensitivity(-5);
+    expect(c.gamepadGyroSensitivity, TabsController.gyroSensitivityMin);
+  });
 }

@@ -27,7 +27,7 @@ class GyroService {
   void start() {
     _sub ??= gyroscopeEventStream(
       samplingPeriod: const Duration(milliseconds: 16),
-    ).listen(_onEvent);
+    ).listen(_onEvent, onError: (Object _) {}); // no gyroscope: stay still
   }
 
   void stop() {

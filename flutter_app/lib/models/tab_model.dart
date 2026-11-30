@@ -49,7 +49,8 @@ enum TabKind {
     label: 'Send file',
     icon: Icons.upload_file,
     movesCursor: false,
-  );
+  ),
+  settings(label: 'Settings', icon: Icons.tune, movesCursor: false);
 
   const TabKind({
     required this.label,
@@ -99,6 +100,18 @@ class TabsController extends ChangeNotifier {
   static const _laserKey = 'presentation.laser';
   static const _gamepadLayoutKey = 'gamepad.layout';
   static const _clipboardAutoKey = 'clipboard.auto';
+  static const _gyroKey = 'gamepad.gyro';
+  static const _gyroSensitivityKey = 'gamepad.gyro.sensitivity';
+  static const _gyroInvertXKey = 'gamepad.gyro.invertX';
+  static const _gyroInvertYKey = 'gamepad.gyro.invertY';
+  static const _hapticsKey = 'gamepad.haptics';
+  static const _effectsKey = 'gamepad.effects';
+
+  /// Gamepad gyro-aim sensitivity range and default.
+  static const gyroSensitivityMin = 0.2;
+  static const gyroSensitivityMax = 3.0;
+  static const gyroSensitivityDivisions = 28;
+  static const gyroSensitivityDefault = 1.0;
   static const _default = TabKind.touchpad;
   static String _sensitivityKey(TabKind kind) => 'sensitivity.${kind.name}';
 
@@ -203,6 +216,54 @@ class TabsController extends ChangeNotifier {
   void setClipboardAutoReceive(bool on) {
     if (on == clipboardAutoReceive) return;
     unawaited(_prefs.setBool(_clipboardAutoKey, on));
+    notifyListeners();
+  }
+
+  /// Whether the Gamepad's gyro moves the PC cursor. Off by default.
+  bool get gamepadGyro => _bool(_gyroKey, false);
+  void setGamepadGyro(bool on) => _setBool(_gyroKey, on, gamepadGyro);
+
+  /// Gamepad gyro-aim sensitivity, clamped to its slider range.
+  double get gamepadGyroSensitivity {
+    final v = _prefs.get(_gyroSensitivityKey);
+    return (v is double ? v : gyroSensitivityDefault)
+        .clamp(gyroSensitivityMin, gyroSensitivityMax);
+  }
+
+  void setGamepadGyroSensitivity(double value) {
+    final clamped = value.clamp(gyroSensitivityMin, gyroSensitivityMax);
+    if (clamped == gamepadGyroSensitivity) return;
+    unawaited(_prefs.setDouble(_gyroSensitivityKey, clamped));
+    notifyListeners();
+  }
+
+  bool get gamepadGyroInvertX => _bool(_gyroInvertXKey, false);
+  void setGamepadGyroInvertX(bool on) =>
+      _setBool(_gyroInvertXKey, on, gamepadGyroInvertX);
+
+  bool get gamepadGyroInvertY => _bool(_gyroInvertYKey, false);
+  void setGamepadGyroInvertY(bool on) =>
+      _setBool(_gyroInvertYKey, on, gamepadGyroInvertY);
+
+  /// Vibrate on every Gamepad press. On by default.
+  bool get gamepadHaptics => _bool(_hapticsKey, true);
+  void setGamepadHaptics(bool on) =>
+      _setBool(_hapticsKey, on, gamepadHaptics);
+
+  /// Draw the Gamepad's touch glow, trails and ripples. On by default.
+  bool get gamepadEffects => _bool(_effectsKey, true);
+  void setGamepadEffects(bool on) =>
+      _setBool(_effectsKey, on, gamepadEffects);
+
+  /// A stored bool, or [fallback] when missing or not a bool.
+  bool _bool(String key, bool fallback) {
+    final v = _prefs.get(key);
+    return v is bool ? v : fallback;
+  }
+
+  void _setBool(String key, bool on, bool current) {
+    if (on == current) return;
+    unawaited(_prefs.setBool(key, on));
     notifyListeners();
   }
 

@@ -20,6 +20,7 @@ import '../widgets/numpad_body.dart';
 import '../widgets/presentation_body.dart';
 import '../widgets/send_file_body.dart';
 import '../widgets/sensitivity_sheet.dart';
+import '../widgets/settings_body.dart';
 import '../widgets/shortcuts_body.dart';
 import '../widgets/touchpad_surface.dart';
 import 'connect_screen.dart';
@@ -291,6 +292,10 @@ class _HomeShellState extends State<HomeShell> {
           sender: _files,
           connected: _connected,
           onPick: _pickFiles,
+        ),
+      TabKind.settings => SettingsBody(
+          key: const ValueKey(TabKind.settings),
+          tabs: _tabs,
         ),
     };
   }
